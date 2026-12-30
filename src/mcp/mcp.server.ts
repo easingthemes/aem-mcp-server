@@ -5,6 +5,7 @@ import { getResourceDefinitions, readResource } from './mcp.resources.js';
 import { InstanceRegistry } from './mcp.instances.js';
 import { CliParams } from '../types.js';
 import { LOGGER } from '../utils/logger.js';
+import { PACKAGE_VERSION } from '../utils/version.js';
 
 export const createMCPServer = (cliParams: CliParams) => {
   const registry = new InstanceRegistry(cliParams);
@@ -13,7 +14,7 @@ export const createMCPServer = (cliParams: CliParams) => {
 
   const serverInfo = {
     name: 'aem-mcp-server',
-    version: '1.3.9',
+    version: PACKAGE_VERSION,
   };
   const serverData = {
     capabilities: {
