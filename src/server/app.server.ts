@@ -44,7 +44,7 @@ const createServer = (params: CliParams = {}) => {
         auth: auth ? 'authorized' : 'not authorized',
         mcp: 'ready',
         timestamp: new Date().toISOString(),
-        version: config.APP_VERSION || '1.0.0',
+        version: config.APP_VERSION,
       };
       res.json(result);
     } catch (error: any) {
@@ -77,7 +77,7 @@ const createServer = (params: CliParams = {}) => {
     res.json({
       name: 'AEM MCP Gateway Server',
       description: 'A Model Context Protocol server for Adobe Experience Manager',
-      version: config.APP_VERSION || '1.0.0',
+      version: config.APP_VERSION,
       endpoints: {
         health: { method: 'GET', path: '/health', description: 'Health check for all services' },
         mcp: { method: 'POST', path: '/mcp', description: 'JSON-RPC endpoint for MCP calls' },

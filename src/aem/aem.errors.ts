@@ -57,48 +57,108 @@ export function createAEMError(
   return new AEMOperationError({ code, message, details, recoverable, retryAfter });
 }
 
+const MAX_DETAIL = 300;
+const MAX_BODY = 2000;
+/** Delay before retrying a transient error (502/503/504, network). Kept short for interactive tools. */
+const TRANSIENT_RETRY_MS = 1000;
+/** Upper limit for a server-sent Retry-After, so a tool call never waits minutes. */
+const MAX_RETRY_AFTER_MS = 5000;
+
+const clean = (text: string) => text.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+
+/**
+ * Pulls the useful part out of an AEM error body: Sling JSON (status.message,
+ * error.class, error.message), Sling HTML (Status/Message divs, title) or plain text.
+ * Returns '' when nothing useful is found. Truncated, so a large page never floods the output.
+ */
+export function describeAEMErrorBody(data: unknown): string {
+  if (data === null || data === undefined) return '';
+  let obj: any = data;
+  if (typeof data === 'string') {
+    const text = data.trim();
+    if (!text) return '';
+    try {
+      obj = JSON.parse(text);
+    } catch {
+      if (/<html|<div|<body|<title/i.test(text)) {
+        const pick = (re: RegExp) => clean(text.match(re)?.[1] || '');
+        const parts = [
+          pick(/<div[^>]*id=["']Message["'][^>]*>([\s\S]*?)<\/div>/i),
+          pick(/<title[^>]*>([\s\S]*?)<\/title>/i),
+        ].filter(Boolean);
+        return truncate(Array.from(new Set(parts)).join(' - '));
+      }
+      return truncate(clean(text));
+    }
+  }
+  if (typeof obj !== 'object') return truncate(String(obj));
+  const parts = [
+    obj['status.message'],
+    obj.error?.class,
+    obj.error?.message,
+    typeof obj.error === 'string' ? obj.error : undefined,
+    obj.message,
+    obj.title && obj.title !== obj['status.message'] ? obj.title : undefined,
+  ].filter((v) => typeof v === 'string' && v.trim()).map((v) => v.trim());
+  if (parts.length === 0) return truncate(JSON.stringify(obj));
+  return truncate(Array.from(new Set(parts)).join(' - '));
+}
+
+function truncate(text: string, max = MAX_DETAIL): string {
+  return text.length > max ? `${text.slice(0, max)}...` : text;
+}
+
+const NETWORK_RETRY_CODES = new Set(['ECONNRESET', 'ECONNREFUSED', 'EPIPE', 'EAI_AGAIN', 'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT']);
+
+/**
+ * Maps an error to an AEMOperationError. Only transient failures are marked
+ * recoverable (retried): network errors, 502/503/504 and 429. A 4xx or a 500 is
+ * deterministic and returned at once, with AEM's own status and message.
+ */
 export function handleAEMHttpError(error: any, operation: string): AEMOperationError {
-  if (error.response) {
+  if (error instanceof AEMOperationError) return error;
+  if (error?.response) {
     const status = error.response.status;
-    const data = error.response.data;
+    const rawData = error.response.data;
+    const data = typeof rawData === 'string' ? truncate(rawData, MAX_BODY) : rawData;
+    const detail = describeAEMErrorBody(rawData);
+    const withDetail = (base: string) => `${base} (HTTP ${status})${detail ? `: ${detail}` : ''}`;
     switch (status) {
       case 401:
-        return createAEMError(AEM_ERROR_CODES.AUTHENTICATION_FAILED, 'Authentication failed. Check AEM credentials.', { status, data });
+        return createAEMError(AEM_ERROR_CODES.AUTHENTICATION_FAILED, withDetail('Authentication failed. Check AEM credentials.'), { status, data, operation });
       case 403:
-        return createAEMError(AEM_ERROR_CODES.INSUFFICIENT_PERMISSIONS, 'Insufficient permissions for this operation.', { status, data, operation });
+        return createAEMError(AEM_ERROR_CODES.INSUFFICIENT_PERMISSIONS, withDetail('Insufficient permissions for this operation.'), { status, data, operation });
       case 404:
-        return createAEMError(AEM_ERROR_CODES.RESOURCE_NOT_FOUND, 'Resource not found in AEM.', { status, data, operation });
-      case 429:
-        const retryAfter = error.response.headers['retry-after'];
-        return createAEMError(AEM_ERROR_CODES.RATE_LIMITED, 'Rate limit exceeded. Please try again later.', { status, data }, true, retryAfter ? parseInt(retryAfter) * 1000 : 60000);
-      case 500:
+        return createAEMError(AEM_ERROR_CODES.RESOURCE_NOT_FOUND, withDetail('Resource not found in AEM.'), { status, data, operation });
+      case 429: {
+        const header = error.response.headers?.['retry-after'] ?? error.response.headers?.get?.('retry-after');
+        const retryAfter = Math.min(header ? parseInt(header) * 1000 || MAX_RETRY_AFTER_MS : MAX_RETRY_AFTER_MS, MAX_RETRY_AFTER_MS);
+        return createAEMError(AEM_ERROR_CODES.RATE_LIMITED, withDetail('Rate limit exceeded.'), { status, data, operation }, true, retryAfter);
+      }
       case 502:
       case 503:
-        return createAEMError(AEM_ERROR_CODES.SYSTEM_ERROR, 'AEM system error. Please try again later.', { status, data }, true, 30000);
+      case 504:
+        return createAEMError(AEM_ERROR_CODES.SYSTEM_ERROR, withDetail('AEM is temporarily unavailable.'), { status, data, operation }, true, TRANSIENT_RETRY_MS);
       default:
-        // Handle both string and object error data
-        let errorMsg = 'Unknown error';
-        if (typeof data === 'string' && data.trim().length > 0) {
-          try {
-            const parsed = JSON.parse(data);
-            errorMsg = parsed.message || JSON.stringify(parsed);
-          } catch {
-            errorMsg = data;
-          }
-        } else if (data && typeof data === 'object' && data.message) {
-          errorMsg = data.message;
-        } else if (data && typeof data === 'object') {
-          errorMsg = JSON.stringify(data);
-        }
-        return createAEMError(AEM_ERROR_CODES.SYSTEM_ERROR, `HTTP ${status}: ${errorMsg}`, { status, data, operation });
+        return createAEMError(
+          status >= 500 ? AEM_ERROR_CODES.SYSTEM_ERROR : AEM_ERROR_CODES.UPDATE_FAILED,
+          withDetail(`AEM ${operation} failed`),
+          { status, data, operation },
+        );
     }
-  } else if (error.code === 'ECONNREFUSED' || error.code === 'ENOTFOUND') {
-    return createAEMError(AEM_ERROR_CODES.CONNECTION_FAILED, 'Cannot connect to AEM instance. Check host and network.', { originalError: error.message }, true, 5000);
-  } else if (error.code === 'ETIMEDOUT') {
-    return createAEMError(AEM_ERROR_CODES.TIMEOUT, 'Request to AEM timed out.', { originalError: error.message }, true, 10000);
-  } else {
-    return createAEMError(AEM_ERROR_CODES.SYSTEM_ERROR, `Unexpected error during ${operation}: ${error.message}`, { originalError: error.message });
   }
+  const code = error?.code || error?.cause?.code;
+  if (code && NETWORK_RETRY_CODES.has(code)) {
+    return createAEMError(AEM_ERROR_CODES.CONNECTION_FAILED, `Cannot connect to AEM instance (${code}). Check host and network.`, { originalError: error.message, code }, true, TRANSIENT_RETRY_MS);
+  }
+  if (code === 'ENOTFOUND') {
+    return createAEMError(AEM_ERROR_CODES.CONNECTION_FAILED, 'Cannot resolve the AEM host name. Check the host.', { originalError: error.message, code });
+  }
+  if (code === 'ETIMEDOUT' || error?.name === 'AbortError' || error?.name === 'TimeoutError') {
+    // A timed-out write may still have been applied: do not retry it blindly.
+    return createAEMError(AEM_ERROR_CODES.TIMEOUT, 'Request to AEM timed out.', { originalError: error.message });
+  }
+  return createAEMError(AEM_ERROR_CODES.SYSTEM_ERROR, `Unexpected error during ${operation}: ${error?.message}`, { originalError: error?.message });
 }
 
 export async function safeExecute<T>(operation: () => Promise<T>, operationName: string, maxRetries = 3): Promise<T> {
@@ -107,14 +167,11 @@ export async function safeExecute<T>(operation: () => Promise<T>, operationName:
     try {
       return await operation();
     } catch (error: any) {
-      lastError = error instanceof AEMOperationError
-        ? error
-        : handleAEMHttpError(error, operationName);
+      lastError = handleAEMHttpError(error, operationName);
       if (!lastError.recoverable || attempt === maxRetries) {
         break;
       }
-      const delay = lastError.retryAfter || Math.pow(2, attempt) * 1000;
-      // eslint-disable-next-line no-LOGGER
+      const delay = Math.min(lastError.retryAfter || TRANSIENT_RETRY_MS * attempt, MAX_RETRY_AFTER_MS);
       LOGGER.warn(`[${operationName}] Attempt ${attempt} failed, retrying in ${delay}ms:`, lastError.message);
       await new Promise(resolve => setTimeout(resolve, delay));
     }

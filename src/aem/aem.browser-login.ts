@@ -32,6 +32,24 @@ export type AEMSession = {
 
 export const LOGIN_TOKEN_COOKIE = 'login-token';
 
+/**
+ * Builds the session saved to disk from browser cookies. The saved format is a
+ * supported interface (other tools read it, see README): keep the fields stable.
+ */
+export function toSession(host: string, cookies: Array<Record<string, any>>, now = Date.now()): AEMSession {
+  return {
+    host: normalizeHost(host),
+    cookies: cookies.map((c) => ({
+      name: c.name,
+      value: c.value,
+      domain: c.domain,
+      path: c.path,
+      expires: c.expires,
+    })),
+    savedAt: now,
+  };
+}
+
 const DEFAULT_LOGIN_TIMEOUT_MS = 5 * 60 * 1000;
 
 export function getBaseDir(): string {
@@ -65,6 +83,7 @@ export async function loadSession(host: string): Promise<AEMSession | null> {
 }
 
 export async function saveSession(session: AEMSession): Promise<void> {
+  session = { ...session, host: normalizeHost(session.host) };
   const file = sessionFilePath(session.host);
   await fs.mkdir(join(getBaseDir(), 'sessions'), { recursive: true, mode: 0o700 });
   await fs.writeFile(file, JSON.stringify(session), { mode: 0o600 });
@@ -198,14 +217,7 @@ async function doBrowserLogin(host: string, timeoutMs: number): Promise<AEMSessi
       if (context.pages().length === 0) {
         throw new Error('The login browser window was closed before sign-in finished.');
       }
-      const cookies: StoredCookie[] = (await context.cookies(base)).map((c: any) => ({
-        name: c.name,
-        value: c.value,
-        domain: c.domain,
-        path: c.path,
-        expires: c.expires,
-      }));
-      const session: AEMSession = { host: base, cookies, savedAt: Date.now() };
+      const session = toSession(base, await context.cookies(base));
       if (isSessionUsable(session) && await isAuthenticated(base, cookieHeader(session, `${base}/`))) {
         await saveSession(session);
         LOGGER.warn(`Signed in to ${base}. Session saved.`);

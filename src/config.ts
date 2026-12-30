@@ -1,4 +1,6 @@
-const APP_VERSION = process.env.npm_package_version || '1.0.0';
+import { PACKAGE_VERSION } from './utils/version.js';
+
+const APP_VERSION = PACKAGE_VERSION;
 
 export const config = {
   APP_VERSION,

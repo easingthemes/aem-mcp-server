@@ -76,8 +76,10 @@ Tools with verbosity support: `getPageContent`, `getNodeContent`, `listChildren`
 
 | Method | Description | Parameters |
 |--------|-------------|------------|
-| `updateAsset` | Update existing asset | `assetPath`, `metadata`, `fileContent`, `mimeType` |
-| `deleteAsset` | Delete asset | `assetPath`, `force` |
+| `listAssets` | List folders and assets in a DAM folder (type, title, MIME type, last modified) | `path`, `limit`, `offset` |
+| `updateAsset` | Update metadata of an existing asset (no binary upload: `fileContent` returns an error) | `assetPath`, `metadata` |
+| `deleteAsset` | Delete an asset or folder under `/content/dam` (Sling POST delete) | `assetPath` |
+| `createAssetFolder` | Create a DAM folder (`sling:OrderedFolder`) | `parentPath`, `name`, `title`, `ordered` |
 | `getAssetMetadata` | Get asset metadata | `assetPath` |
 | `updateImagePath` | Update image component path | `componentPath`, `newImagePath` |
 

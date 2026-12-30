@@ -6,6 +6,7 @@ import { startServer } from './index.js';
 import { startStdio } from './mcp/mcp.stdio.js';
 import { CliParams } from './types';
 import { browserLogin, deleteSession } from './aem/aem.browser-login.js';
+import { PACKAGE_VERSION } from './utils/version.js';
 
 const argv = yargs(hideBin(process.argv)).options({
   host: { type: 'string', default: 'http://localhost:4502', alias: 'H' },
@@ -17,7 +18,7 @@ const argv = yargs(hideBin(process.argv)).options({
     type: 'string',
     default: 'auto' as const,
     alias: 'a',
-    describe: 'Auth mode. auto: basic (user/pass) or OAuth S2S (id/secret). browser: each user signs in with their own SSO in a browser window',
+    describe: 'Auth mode. auto: per instance: basic with user/pass (or OAuth S2S with id/secret); an --instances entry without user:pass uses admin/admin on localhost and browser SSO on any other host. browser: browser SSO for every instance',
     choices: ['auto', 'browser'] as const,
   },
   login: { type: 'boolean', default: false, describe: 'Sign in to --host in a browser window, save the session, then exit' },
@@ -38,9 +39,10 @@ const argv = yargs(hideBin(process.argv)).options({
     type: 'string',
     default: '',
     alias: 'I',
-    describe: 'Named AEM instances: "local:http://localhost:4502:admin:admin,qa:https://qa.example.com:user:pass"',
+    describe: 'Named AEM instances, "name:host[:port][:user:pass]" comma-separated, e.g. "local:http://localhost:4502:admin:admin,qa:https://qa.example.com"',
   },
 })
+  .version(PACKAGE_VERSION)
   .help()
   .alias('h', 'help')
   .parseSync();
