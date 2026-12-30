@@ -1,3 +1,20 @@
+# [1.9.0](https://github.com/easingthemes/aem-mcp-server/compare/v1.8.0...v1.9.0) (2026-12-30)
+
+
+### Bug Fixes
+
+* **cli:** print the package version with --version ([c67d857](https://github.com/easingthemes/aem-mcp-server/commit/c67d857c808adea16dabfddf2eb91df4721fecf0))
+* **deps:** update hono, cross-spawn and the MCP SDK in the lockfile ([fc13f6a](https://github.com/easingthemes/aem-mcp-server/commit/fc13f6ac360f1885b834e9a826b6677548a5d8bf))
+* **errors:** show AEM's error message and retry only transient errors ([19db343](https://github.com/easingthemes/aem-mcp-server/commit/19db343b9bd60743841e7ca9c0c6375331f107e3))
+* **mcp:** report the package version to clients ([e3d60f2](https://github.com/easingthemes/aem-mcp-server/commit/e3d60f2285361df8d4933f8ee9d90280a156875d))
+
+
+### Features
+
+* **assets:** add createAssetFolder tool ([3bc0a98](https://github.com/easingthemes/aem-mcp-server/commit/3bc0a983227050cef12f052e41cc966d9368ec67))
+* **assets:** add listAssets, delete via Sling POST, refuse binary upload ([00cb7cb](https://github.com/easingthemes/aem-mcp-server/commit/00cb7cbc9f92c8b596b52b81fb8a214373cc3061))
+* **auth:** choose auth per --instances entry ([2c0fcd7](https://github.com/easingthemes/aem-mcp-server/commit/2c0fcd70f0a9fa1b205b3f11acb6e114c8d40506))
+
 # [1.8.0](https://github.com/easingthemes/aem-mcp-server/compare/v1.7.3...v1.8.0) (2026-12-30)
 
 
