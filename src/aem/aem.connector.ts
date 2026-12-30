@@ -6,6 +6,7 @@ import { filterNodeTree, filterProperties } from './aem.filter.js';
 import { ContentFragmentManager } from './aem.content-fragments.js';
 import { ExperienceFragmentManager } from './aem.experience-fragments.js';
 import { LOGGER } from '../utils/logger.js';
+import { PACKAGE_VERSION } from '../utils/version.js';
 
 export interface AEMConnectorConfig {
   aem: {
@@ -100,7 +101,7 @@ export class AEMConnector {
       },
       mcp: {
         name: 'NAEM MCP Server',
-        version: '1.0.0',
+        version: PACKAGE_VERSION,
       },
     };
   }

@@ -6,6 +6,7 @@ import { startServer } from './index.js';
 import { startStdio } from './mcp/mcp.stdio.js';
 import { CliParams } from './types';
 import { browserLogin, deleteSession } from './aem/aem.browser-login.js';
+import { PACKAGE_VERSION } from './utils/version.js';
 
 const argv = yargs(hideBin(process.argv)).options({
   host: { type: 'string', default: 'http://localhost:4502', alias: 'H' },
@@ -41,6 +42,7 @@ const argv = yargs(hideBin(process.argv)).options({
     describe: 'Named AEM instances: "local:http://localhost:4502:admin:admin,qa:https://qa.example.com:user:pass"',
   },
 })
+  .version(PACKAGE_VERSION)
   .help()
   .alias('h', 'help')
   .parseSync();

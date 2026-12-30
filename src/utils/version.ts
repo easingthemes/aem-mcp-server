@@ -12,7 +12,7 @@ export function readPackageVersion(): string {
   } catch {
     // fall through
   }
-  return process.env.npm_package_version || '0.0.0';
+  return '0.0.0';
 }
 
 export const PACKAGE_VERSION = readPackageVersion();
