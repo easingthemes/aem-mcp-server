@@ -1833,6 +1833,15 @@ export class AEMConnector {
       if (!isValidContentPath(assetPath, this.aemConfig)) {
         throw createAEMError(AEM_ERROR_CODES.INVALID_PARAMETERS, `Invalid asset path: ${String(assetPath)}`, { assetPath });
       }
+      if (fileContent !== undefined && fileContent !== null && fileContent !== '') {
+        // A form field "file" would only be stored as a text property, not as the
+        // asset binary or a rendition. Refuse instead of writing a broken property.
+        throw createAEMError(
+          AEM_ERROR_CODES.INVALID_PARAMETERS,
+          'updateAsset cannot upload or replace the asset binary (fileContent is not supported). It updates metadata only. Upload files in the Assets UI or with the Assets HTTP API.',
+          { assetPath },
+        );
+      }
       // A POST to a missing path would create an nt:unstructured node, which DAM
       // folders refuse ("only accepts hierarchy nodes"): fail clearly instead.
       if (!(await this.nodeExists(assetPath))) {
@@ -1885,6 +1894,78 @@ export class AEMConnector {
     }
   }
 
+  async listAssets(request: any): Promise<object> {
+    return safeExecute<object>(async () => {
+      const path = String(request.path || '').replace(/\/+$/, '');
+      if (path !== '/content/dam' && !path.startsWith('/content/dam/')) {
+        throw createAEMError(AEM_ERROR_CODES.INVALID_PARAMETERS, `path must be /content/dam or a folder under it: ${String(request.path)}`, { path: request.path });
+      }
+      const limit = Math.min(Math.max(parseInt(request.limit ?? 50) || 50, 1), 200);
+      const offset = Math.max(parseInt(request.offset ?? 0) || 0, 0);
+
+      let folder: Record<string, any>;
+      try {
+        folder = await this.fetch.get(`${path}.1.json`);
+      } catch (error: any) {
+        throw handleAEMHttpError(error, 'listAssets');
+      }
+      const names = Object.keys(folder).filter((key) =>
+        folder[key] && typeof folder[key] === 'object' && !Array.isArray(folder[key]) &&
+        !key.startsWith('jcr:') && !key.startsWith('rep:'));
+      const page = names.slice(offset, offset + limit);
+
+      const first = (value: unknown) => (Array.isArray(value) ? value[0] : value);
+      const text = (value: unknown) => {
+        const v = first(value);
+        return typeof v === 'string' && v.trim() ? v : undefined;
+      };
+
+      const describe = async (name: string) => {
+        const node = folder[name];
+        const primaryType: string = node['jcr:primaryType'] || 'unknown';
+        const type = primaryType === 'dam:Asset' ? 'asset'
+          : /Folder$/.test(primaryType) ? 'folder' : 'other';
+        const itemPath = `${path}/${name}`;
+        let content: Record<string, any> = {};
+        try {
+          content = await this.fetch.get(`${path}/${encodeURIComponent(name)}/jcr:content.1.json`);
+        } catch (error: any) {
+          if (error?.status !== 404) throw error;
+        }
+        const metadata = (content.metadata && typeof content.metadata === 'object') ? content.metadata : {};
+        return {
+          name,
+          path: itemPath,
+          type,
+          primaryType,
+          title: (type === 'asset' ? text(metadata['dc:title']) : undefined) || text(content['jcr:title']) || text(node['jcr:title']) || name,
+          mimeType: type === 'asset' ? (text(metadata['dc:format']) || null) : null,
+          lastModified: text(content['jcr:lastModified']) || text(node['jcr:lastModified']) || text(node['jcr:created']) || null,
+        };
+      };
+
+      // A few requests at a time: one per item for its jcr:content
+      const items: any[] = new Array(page.length);
+      let next = 0;
+      const worker = async () => {
+        while (next < page.length) {
+          const i = next++;
+          items[i] = await describe(page[i]);
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(6, page.length) }, worker));
+
+      return createSuccessResponse({
+        path,
+        total: names.length,
+        offset,
+        limit,
+        hasMore: offset + limit < names.length,
+        items,
+      }, 'listAssets');
+    }, 'listAssets');
+  }
+
   async createAssetFolder(request: any): Promise<object> {
     return safeExecute<object>(async () => {
       const { parentPath: rawParent, name, title, ordered = true } = request;
@@ -1924,11 +2005,22 @@ export class AEMConnector {
 
   async deleteAsset(request: any): Promise<object> {
     return safeExecute<object>(async () => {
-      const { assetPath, force = false } = request;
-      if (!isValidContentPath(assetPath, this.aemConfig)) {
-        throw createAEMError(AEM_ERROR_CODES.INVALID_PARAMETERS, `Invalid asset path: ${String(assetPath)}`, { assetPath });
+      const { assetPath: rawPath, force = false } = request;
+      const assetPath = String(rawPath || '').replace(/\/+$/, '');
+      if (!assetPath.startsWith('/content/dam/')) {
+        throw createAEMError(AEM_ERROR_CODES.INVALID_PARAMETERS, `deleteAsset only deletes under /content/dam: ${String(rawPath)}`, { assetPath: rawPath });
       }
-      await this.fetch.delete(assetPath);
+      if (!(await this.nodeExists(assetPath))) {
+        throw createAEMError(AEM_ERROR_CODES.RESOURCE_NOT_FOUND, `Asset or folder not found: ${assetPath}`, { assetPath });
+      }
+      // Sling POST delete: the documented way, it works on AEM 6.5 (incl. AMS) and AEMaaCS
+      const formData = new URLSearchParams();
+      formData.append(':operation', 'delete');
+      try {
+        await this.fetch.post(assetPath, formData);
+      } catch (error: any) {
+        throw handleAEMHttpError(error, 'deleteAsset');
+      }
       return createSuccessResponse({
         success: true,
         deletedPath: assetPath,

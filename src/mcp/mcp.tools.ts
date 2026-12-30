@@ -155,13 +155,18 @@ const assetSchemas = {
   }).passthrough(),
   updateAsset: z.object({
     assetPath: z.string().describe('Path to the asset'),
-    metadata: z.record(z.unknown()).optional().describe('Metadata to update'),
-    fileContent: z.string().optional().describe('File content'),
-    mimeType: z.string().optional().describe('MIME type'),
+    metadata: z.record(z.unknown()).optional().describe('Metadata to update (jcr:content/metadata properties, e.g. dc:title)'),
+    fileContent: z.string().optional().describe('Not supported: binary upload is not implemented. Passing it returns an error'),
+    mimeType: z.string().optional().describe('Not used without fileContent'),
   }).passthrough(),
   deleteAsset: z.object({
-    assetPath: z.string().describe('Path to the asset to delete'),
-    force: z.boolean().optional().describe('Force deletion'),
+    assetPath: z.string().describe('Path of the asset or folder to delete, under /content/dam'),
+    force: z.boolean().optional().describe('Ignored; kept for compatibility. References to the asset are not checked'),
+  }).passthrough(),
+  listAssets: z.object({
+    path: z.string().describe('DAM folder to list, e.g. /content/dam/mysite/en'),
+    limit: z.number().int().min(1).max(200).optional().describe('Max items to return (default 50, max 200)'),
+    offset: z.number().int().min(0).optional().describe('Items to skip, for paging (default 0)'),
   }).passthrough(),
   createAssetFolder: z.object({
     parentPath: z.string().describe('Existing DAM folder to create the folder in, e.g. /content/dam/mysite'),
@@ -344,8 +349,9 @@ export const toolDescriptions: Record<ToolName, string> = {
   unpublishContent: 'Unpublish content from the publish environment',
   activatePage: 'Publish a page immediately via direct replication (synchronous). For approval-based publishing workflows, use startWorkflow with the request_for_activation model.',
   deactivatePage: 'Deactivate (unpublish) a single page',
-  updateAsset: 'Update an existing asset in AEM DAM',
+  updateAsset: 'Update metadata of an existing asset in AEM DAM. Does not create assets or folders, and does not upload binaries',
   deleteAsset: 'Delete an asset or a folder from AEM DAM',
+  listAssets: 'List the folders and assets directly in a DAM folder, with type (folder or asset), title (dc:title or jcr:title), MIME type and last modified date. Supports paging with limit/offset.',
   createAssetFolder: 'Create a folder in AEM DAM with the correct node type (sling:OrderedFolder), as the Assets UI does. Use this, not updateAsset or createComponent, to make DAM folders.',
   getTemplates: 'Get available page templates',
   getTemplateStructure: 'Get detailed structure of a specific template',
@@ -453,6 +459,7 @@ export const toolAnnotations: Record<string, { group: string; readOnly: boolean;
   getAssetMetadata: { group: 'assets', readOnly: true, complexity: 'low' },
   updateAsset: { group: 'assets', readOnly: false, complexity: 'medium' },
   deleteAsset: { group: 'assets', readOnly: false, complexity: 'high' },
+  listAssets: { group: 'assets', readOnly: true, complexity: 'low' },
   createAssetFolder: { group: 'assets', readOnly: false, complexity: 'low' },
   // Search
   searchContent: { group: 'search', readOnly: true, complexity: 'low' },

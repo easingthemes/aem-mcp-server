@@ -102,6 +102,8 @@ export class MCPRequestHandler {
           return await this.aemConnector.updateAsset(params);
         case 'deleteAsset':
           return await this.aemConnector.deleteAsset(params);
+        case 'listAssets':
+          return await this.aemConnector.listAssets(params);
         case 'createAssetFolder':
           return await this.aemConnector.createAssetFolder(params);
         case 'getTemplates':
