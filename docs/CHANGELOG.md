@@ -1,3 +1,15 @@
+# [1.10.0](https://github.com/easingthemes/aem-mcp-server/compare/v1.9.0...v1.10.0) (2026-12-30)
+
+
+### Bug Fixes
+
+* **security:** strip HTML tags completely when reading AEM messages ([a04e095](https://github.com/easingthemes/aem-mcp-server/commit/a04e095933fc85aaec022cbe154441be266b81f6))
+
+
+### Features
+
+* **content:** fix replication, search and node reads; add version, export and property tools ([2e3870b](https://github.com/easingthemes/aem-mcp-server/commit/2e3870b190c4457467f6d24cfe2b298a7bed7b54))
+
 # [1.9.0](https://github.com/easingthemes/aem-mcp-server/compare/v1.8.0...v1.9.0) (2026-12-30)
 
 
