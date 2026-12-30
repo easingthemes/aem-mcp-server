@@ -163,6 +163,12 @@ const assetSchemas = {
     assetPath: z.string().describe('Path to the asset to delete'),
     force: z.boolean().optional().describe('Force deletion'),
   }).passthrough(),
+  createAssetFolder: z.object({
+    parentPath: z.string().describe('Existing DAM folder to create the folder in, e.g. /content/dam/mysite'),
+    name: z.string().describe('Node name of the new folder: lowercase letters, digits, "-" and "_"'),
+    title: z.string().optional().describe('Folder title shown in the Assets UI (jcr:content/jcr:title). Defaults to the name'),
+    ordered: z.boolean().optional().describe('true (default): sling:OrderedFolder, as the Assets UI creates; false: sling:Folder'),
+  }).passthrough(),
 };
 
 // ─── Search ───────────────────────────────────────────
@@ -339,7 +345,8 @@ export const toolDescriptions: Record<ToolName, string> = {
   activatePage: 'Publish a page immediately via direct replication (synchronous). For approval-based publishing workflows, use startWorkflow with the request_for_activation model.',
   deactivatePage: 'Deactivate (unpublish) a single page',
   updateAsset: 'Update an existing asset in AEM DAM',
-  deleteAsset: 'Delete an asset from AEM DAM',
+  deleteAsset: 'Delete an asset or a folder from AEM DAM',
+  createAssetFolder: 'Create a folder in AEM DAM with the correct node type (sling:OrderedFolder), as the Assets UI does. Use this, not updateAsset or createComponent, to make DAM folders.',
   getTemplates: 'Get available page templates',
   getTemplateStructure: 'Get detailed structure of a specific template',
   getComponents: 'Get all components from the configured component root path (projectRoot1) or a specified path. Shows component name, title, description, resource type, and other metadata.',
@@ -446,6 +453,7 @@ export const toolAnnotations: Record<string, { group: string; readOnly: boolean;
   getAssetMetadata: { group: 'assets', readOnly: true, complexity: 'low' },
   updateAsset: { group: 'assets', readOnly: false, complexity: 'medium' },
   deleteAsset: { group: 'assets', readOnly: false, complexity: 'high' },
+  createAssetFolder: { group: 'assets', readOnly: false, complexity: 'low' },
   // Search
   searchContent: { group: 'search', readOnly: true, complexity: 'low' },
   executeJCRQuery: { group: 'search', readOnly: true, complexity: 'medium' },

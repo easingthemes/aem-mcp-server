@@ -1833,6 +1833,15 @@ export class AEMConnector {
       if (!isValidContentPath(assetPath, this.aemConfig)) {
         throw createAEMError(AEM_ERROR_CODES.INVALID_PARAMETERS, `Invalid asset path: ${String(assetPath)}`, { assetPath });
       }
+      // A POST to a missing path would create an nt:unstructured node, which DAM
+      // folders refuse ("only accepts hierarchy nodes"): fail clearly instead.
+      if (!(await this.nodeExists(assetPath))) {
+        throw createAEMError(
+          AEM_ERROR_CODES.RESOURCE_NOT_FOUND,
+          `Asset not found: ${assetPath}. updateAsset only changes existing assets. To create a DAM folder use createAssetFolder.`,
+          { assetPath },
+        );
+      }
       const formData = new URLSearchParams();
       // Update file content if provided
       if (fileContent) {
@@ -1863,6 +1872,54 @@ export class AEMConnector {
         throw handleAEMHttpError(error, 'updateAsset');
       }
     }, 'updateAsset');
+  }
+
+  /** True when a node exists at the path; false on 404. Other errors are thrown. */
+  private async nodeExists(path: string): Promise<boolean> {
+    try {
+      await this.fetch.get(`${path}.json`);
+      return true;
+    } catch (error: any) {
+      if (error?.status === 404) return false;
+      throw error;
+    }
+  }
+
+  async createAssetFolder(request: any): Promise<object> {
+    return safeExecute<object>(async () => {
+      const { parentPath: rawParent, name, title, ordered = true } = request;
+      const parentPath = String(rawParent || '').replace(/\/+$/, '');
+      if (parentPath !== '/content/dam' && !parentPath.startsWith('/content/dam/')) {
+        throw createAEMError(AEM_ERROR_CODES.INVALID_PARAMETERS, `parentPath must be /content/dam or a folder under it: ${String(rawParent)}`, { parentPath: rawParent });
+      }
+      if (typeof name !== 'string' || !/^[a-z0-9][a-z0-9_-]*$/.test(name)) {
+        throw createAEMError(AEM_ERROR_CODES.INVALID_PARAMETERS, `Invalid folder name "${String(name)}": use lowercase letters, digits, "-" and "_", starting with a letter or digit`, { name });
+      }
+      if (!(await this.nodeExists(parentPath))) {
+        throw createAEMError(AEM_ERROR_CODES.RESOURCE_NOT_FOUND, `Parent folder not found: ${parentPath}`, { parentPath });
+      }
+      const folderPath = `${parentPath}/${name}`;
+      if (await this.nodeExists(folderPath)) {
+        throw createAEMError(AEM_ERROR_CODES.INVALID_PARAMETERS, `A node already exists at ${folderPath}`, { folderPath });
+      }
+      const primaryType = ordered ? 'sling:OrderedFolder' : 'sling:Folder';
+      const formData = new URLSearchParams();
+      formData.append('jcr:primaryType', primaryType);
+      formData.append('jcr:content/jcr:primaryType', 'nt:unstructured');
+      formData.append('jcr:content/jcr:title', title || name);
+      try {
+        await this.fetch.post(folderPath, formData);
+      } catch (error: any) {
+        throw handleAEMHttpError(error, 'createAssetFolder');
+      }
+      return createSuccessResponse({
+        success: true,
+        folderPath,
+        primaryType,
+        title: title || name,
+        timestamp: new Date().toISOString(),
+      }, 'createAssetFolder');
+    }, 'createAssetFolder');
   }
 
   async deleteAsset(request: any): Promise<object> {

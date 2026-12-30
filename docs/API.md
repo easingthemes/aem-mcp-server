@@ -77,7 +77,8 @@ Tools with verbosity support: `getPageContent`, `getNodeContent`, `listChildren`
 | Method | Description | Parameters |
 |--------|-------------|------------|
 | `updateAsset` | Update existing asset | `assetPath`, `metadata`, `fileContent`, `mimeType` |
-| `deleteAsset` | Delete asset | `assetPath`, `force` |
+| `deleteAsset` | Delete asset or folder | `assetPath`, `force` |
+| `createAssetFolder` | Create a DAM folder (`sling:OrderedFolder`) | `parentPath`, `name`, `title`, `ordered` |
 | `getAssetMetadata` | Get asset metadata | `assetPath` |
 | `updateImagePath` | Update image component path | `componentPath`, `newImagePath` |
 
