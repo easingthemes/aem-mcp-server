@@ -764,14 +764,44 @@ export class AEMConnector {
     }, 'getPageProperties');
   }
 
+  /**
+   * QueryBuilder search. Known arguments are mapped to QueryBuilder parameters
+   * (limit -> p.limit, offset -> p.offset); any other argument is passed through as
+   * a QueryBuilder predicate (e.g. "property", "property.value", "nodename").
+   */
   async searchContent(params: any): Promise<object> {
     return safeExecute<object>(async () => {
-      const data = await this.fetch.get(this.config.aem.endpoints.query, params);
+      const { limit, offset, includeRaw, excerpt, ...predicates } = params || {};
+      const pLimit = limit === -1 ? -1 : Math.max(1, Math.min(parseInt(limit ?? this.aemConfig.queries.defaultLimit) || this.aemConfig.queries.defaultLimit, 10000));
+      const pOffset = Math.max(0, parseInt(offset ?? 0) || 0);
+      const query: Record<string, any> = { ...predicates, 'p.limit': pLimit, 'p.offset': pOffset };
+      if (predicates.fulltext && excerpt !== false) {
+        query['p.excerpt'] = 'true';
+      }
+      if (query['p.guessTotal'] === undefined) {
+        // Exact total, so hasMore is right
+        query['p.guessTotal'] = 'false';
+      }
+      const data = await this.fetch.get(this.config.aem.endpoints.query, query);
+      const hits: any[] = Array.isArray(data.hits) ? data.hits : [];
+      const results = hits.map((hit) => {
+        if (hit && typeof hit === 'object' && 'excerpt' in hit && !hit.excerpt) {
+          const { excerpt: _empty, ...rest } = hit;
+          return rest;
+        }
+        return hit;
+      });
+      const total = typeof data.total === 'number' ? data.total : results.length;
+      const hasMore = pLimit === -1 ? false : pOffset + results.length < total || data.more === true;
       return createSuccessResponse({
-        params,
-        results: data.hits || [],
-        total: data.total || 0,
-        rawResponse: data,
+        params: query,
+        results,
+        total,
+        offset: pOffset,
+        limit: pLimit,
+        hasMore,
+        ...(hasMore && { nextOffset: pOffset + results.length }),
+        ...(includeRaw && { rawResponse: data }),
       }, 'searchContent');
     }, 'searchContent');
   }
@@ -1732,6 +1762,89 @@ export class AEMConnector {
     }, 'unpublishContent');
   }
 
+  async createPageVersion(request: any): Promise<object> {
+    return safeExecute<object>(async () => {
+      const { pagePath, label, comment } = request;
+      if (typeof pagePath !== 'string' || !pagePath.startsWith('/content/')) {
+        throw createAEMError(AEM_ERROR_CODES.INVALID_PARAMETERS, `Invalid page path: ${String(pagePath)}`, { pagePath });
+      }
+      const form = new URLSearchParams({ cmd: 'createVersion', path: pagePath });
+      if (label) form.append('label', label);
+      if (comment) form.append('comment', comment);
+      try {
+        const response = await this.fetch.post('/bin/wcmcommand', form);
+        return createSuccessResponse({ success: true, pagePath, label: label || null, comment: comment || null, response }, 'createPageVersion');
+      } catch (error: any) {
+        throw handleAEMHttpError(error, 'createPageVersion');
+      }
+    }, 'createPageVersion', 1);
+  }
+
+  /**
+   * Exports a subtree to a local JSON file. Tries .infinity.json; when AEM answers
+   * 300 (too many nodes), loads the node with one level of children and exports
+   * each child the same way, so any size works.
+   */
+  async exportContent(request: any): Promise<object> {
+    return safeExecute<object>(async () => {
+      const { path: rawPath, file, overwrite = false } = request;
+      const root = String(rawPath || '').replace(/\/+$/, '');
+      if (!root.startsWith('/')) {
+        throw createAEMError(AEM_ERROR_CODES.INVALID_PARAMETERS, `Invalid path: ${String(rawPath)}`, { path: rawPath });
+      }
+      if (typeof file !== 'string' || !file.toLowerCase().endsWith('.json')) {
+        throw createAEMError(AEM_ERROR_CODES.INVALID_PARAMETERS, 'file must be a path ending in .json', { file });
+      }
+      const { resolve } = await import('node:path');
+      const fs = await import('node:fs/promises');
+      const target = resolve(file);
+      if (!overwrite) {
+        const exists = await fs.stat(target).then(() => true, () => false);
+        if (exists) {
+          throw createAEMError(AEM_ERROR_CODES.INVALID_PARAMETERS, `File exists: ${target}. Pass overwrite: true to replace it.`, { file: target });
+        }
+      }
+
+      let requests = 0;
+      let splits = 0;
+      const load = async (p: string): Promise<any> => {
+        requests++;
+        try {
+          return await this.fetch.get(`${p}.infinity.json`);
+        } catch (error: any) {
+          if (error?.status !== 300) throw error;
+        }
+        splits++;
+        requests++;
+        const node = await this.fetch.get(`${p}.1.json`);
+        const childNames = Object.keys(node).filter((k) => node[k] && typeof node[k] === 'object' && !Array.isArray(node[k]));
+        for (const name of childNames) {
+          node[name] = await load(`${p}/${encodeURIComponent(name)}`);
+        }
+        return node;
+      };
+      const tree = await load(root);
+
+      let nodes = 0;
+      const count = (n: any) => {
+        nodes++;
+        for (const v of Object.values(n)) if (v && typeof v === 'object' && !Array.isArray(v)) count(v);
+      };
+      count(tree);
+
+      const json = JSON.stringify(tree);
+      await fs.writeFile(target, json, { flag: overwrite ? 'w' : 'wx' });
+      return createSuccessResponse({
+        path: root,
+        file: target,
+        nodes,
+        bytes: Buffer.byteLength(json),
+        requests,
+        splitBecauseTooLarge: splits,
+      }, 'exportContent');
+    }, 'exportContent', 1);
+  }
+
   async activatePage(request: any): Promise<object> {
     return safeExecute<object>(async () => {
       const { pagePath, activateTree = false } = request;
@@ -1747,7 +1860,9 @@ export class AEMConnector {
           formData.append('ignoredeactivated', 'false');
           formData.append('onlymodified', 'false');
           formData.append('deep', 'true');
-          data = await this.fetch.post('/libs/replication/treeactivation.html', formData);
+          // Tree activation answers with a plain HTML progress page: success is the 2xx status
+          await this.fetch.post('/libs/replication/treeactivation.html', formData, {}, undefined, true);
+          data = { status: 'tree activation requested' };
         } else {
           data = await this.fetch.post('/bin/replicate.json', formData);
         }
@@ -1760,12 +1875,12 @@ export class AEMConnector {
         }, 'activatePage');
       } catch (error: any) {
         try {
-          const data = await this.fetch.post('/bin/wcmcommand', {
+          const data = await this.fetch.post('/bin/wcmcommand', new URLSearchParams({
             cmd: 'activate',
             path: pagePath,
-            ignoredeactivated: false,
-            onlymodified: false,
-          });
+            ignoredeactivated: 'false',
+            onlymodified: 'false',
+          }));
           return createSuccessResponse({
             success: true,
             activatedPath: pagePath,
@@ -1806,12 +1921,12 @@ export class AEMConnector {
         }, 'deactivatePage');
       } catch (error: any) {
         try {
-          const data = await this.fetch.post('/bin/wcmcommand', {
+          const data = await this.fetch.post('/bin/wcmcommand', new URLSearchParams({
             cmd: 'deactivate',
             path: pagePath,
-            ignoredeactivated: false,
-            onlymodified: false,
-          });
+            ignoredeactivated: 'false',
+            onlymodified: 'false',
+          }));
           return createSuccessResponse({
             success: true,
             deactivatedPath: pagePath,
@@ -2648,19 +2763,51 @@ export class AEMConnector {
   /**
    * Legacy: Get JCR node content as raw JSON for a given path and depth.
    */
-  async getNodeContent(path: string, depth: number = 1, verbosity: string = 'standard'): Promise<any> {
+  async getNodeContent(path: string, depth: number = 1, verbosity: string = 'standard', maxValueLength?: number): Promise<any> {
     return safeExecute<any>(async () => {
-      const url = `${path}.json`;
-      const rawContent = await this.fetch.get(url, { ':depth': depth.toString() });
-      const content = filterNodeTree(rawContent, verbosity);
+      const level = Number.isInteger(depth) && depth >= 0 ? Math.min(depth, 10) : 1;
+      // Sling selector: .json = the node only, .N.json = N levels of children
+      const url = level === 0 ? `${path}.json` : `${path}.${level}.json`;
+      let rawContent: any;
+      try {
+        rawContent = await this.fetch.get(url);
+      } catch (error: any) {
+        if (error?.status === 300) {
+          throw createAEMError(AEM_ERROR_CODES.INVALID_PARAMETERS,
+            `Too many nodes under ${path} for depth ${level}: AEM refused the request (HTTP 300). Use a smaller depth.`,
+            { path, depth: level });
+        }
+        throw error;
+      }
+      const limit = maxValueLength === undefined ? undefined : Math.max(0, maxValueLength);
+      const content = filterNodeTree(rawContent, verbosity, 0, Math.max(level, 1), limit);
       return {
         path,
-        depth,
+        depth: level,
         verbosity,
+        ...(limit !== undefined && { maxValueLength: limit }),
         content,
         timestamp: new Date().toISOString()
       };
     }, 'getNodeContent');
+  }
+
+  /** Returns one property value exactly as stored (no filtering or truncation). */
+  async getProperty(path: string, name: string): Promise<object> {
+    return safeExecute<object>(async () => {
+      const node = await this.fetch.get(`${path}.json`);
+      if (!node || typeof node !== 'object' || !(name in node)) {
+        throw createAEMError(AEM_ERROR_CODES.RESOURCE_NOT_FOUND, `Property "${name}" not found on ${path}`, { path, name });
+      }
+      const value = node[name];
+      return createSuccessResponse({
+        path,
+        name,
+        value,
+        ...(typeof value === 'string' && { length: value.length }),
+        ...(Array.isArray(value) && { multiple: true }),
+      }, 'getProperty');
+    }, 'getProperty');
   }
 
   /**

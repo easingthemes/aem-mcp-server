@@ -62,6 +62,7 @@ Tools with verbosity support: `getPageContent`, `getNodeContent`, `listChildren`
 | `enhancedPageSearch` | Intelligent page search with fallbacks | `searchTerm`, `basePath`, `includeAlternateLocales` |
 | `activatePage` | Publish a page | `pagePath`, `activateTree` |
 | `deactivatePage` | Unpublish a page | `pagePath`, `deactivateTree` |
+| `createPageVersion` | Create a page version (restorable backup) via `/bin/wcmcommand` | `pagePath`, `label`, `comment` |
 | `unpublishContent` | Unpublish content | `contentPaths[]`, `unpublishTree` |
 
 ## Site & Localization
@@ -100,7 +101,7 @@ Tools with verbosity support: `getPageContent`, `getNodeContent`, `listChildren`
 
 | Method | Description | Parameters |
 |--------|-------------|------------|
-| `searchContent` | Structured content search with filters (type, property values, path scope, fulltext). More flexible than executeJCRQuery. | `type`, `fulltext`, `path`, `limit` |
+| `searchContent` | QueryBuilder search. Other arguments pass through as predicates. Returns `total`, `hasMore`, `nextOffset`. | `type`, `fulltext`, `path`, `limit` (default 20, `-1` = all), `offset`, `excerpt`, `includeRaw` |
 | `executeJCRQuery` | Fulltext search on cq:Page nodes under /content. Uses QueryBuilder internally. For structured queries, use searchContent. | `query`, `limit` |
 
 ## Workflows
@@ -161,7 +162,9 @@ completeWorkItem({
 
 | Method | Description | Parameters |
 |--------|-------------|------------|
-| `getNodeContent` | Get raw JCR node properties at a path and depth | `path`, `depth`, `verbosity` |
+| `getNodeContent` | Get JCR node properties and children (`depth` 0 = node only, default 1). Standard verbosity cuts strings after 500 chars | `path`, `depth`, `verbosity`, `maxValueLength` (0 = never cut) |
+| `getProperty` | One property value exactly as stored, never cut | `path`, `name` |
+| `exportContent` | Export a subtree as JSON to a local file; returns only a summary. Splits the request when AEM answers 300 | `path`, `file`, `overwrite` |
 | `listChildren` | List child nodes | `path`, `verbosity` |
 
 ## Content Fragments

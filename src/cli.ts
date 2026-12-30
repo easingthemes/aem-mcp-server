@@ -5,7 +5,7 @@ import { hideBin } from 'yargs/helpers';
 import { startServer } from './index.js';
 import { startStdio } from './mcp/mcp.stdio.js';
 import { CliParams } from './types';
-import { browserLogin, deleteSession } from './aem/aem.browser-login.js';
+import { browserLogin, cookieHeader, deleteSession, isSessionUsable, loadSession, normalizeHost } from './aem/aem.browser-login.js';
 import { PACKAGE_VERSION } from './utils/version.js';
 
 const argv = yargs(hideBin(process.argv)).options({
@@ -23,6 +23,11 @@ const argv = yargs(hideBin(process.argv)).options({
   },
   login: { type: 'boolean', default: false, describe: 'Sign in to --host in a browser window, save the session, then exit' },
   logout: { type: 'boolean', default: false, describe: 'Delete the saved browser session for --host, then exit' },
+  'session-cookie': {
+    type: 'boolean',
+    default: false,
+    describe: 'Print the Cookie header value of the saved browser session for --host (for scripts), then exit. Exit code 1 if there is no valid session',
+  },
   mcpPort: { type: 'number', default: 8502, alias: 'm' },
   mcpHost: {
     type: 'string',
@@ -51,10 +56,18 @@ if (argv.help) {
   process.exit(0);
 }
 
-const { host, user, pass, mcpPort, mcpHost, id, secret, transport, instances, auth, login, logout } = argv;
+const { host, user, pass, mcpPort, mcpHost, id, secret, transport, instances, auth, login, logout, sessionCookie } = argv;
 const params: CliParams = { host, user, pass, mcpPort, mcpHost, id, secret, instances, auth };
 
-if (logout) {
+if (sessionCookie) {
+  const session = await loadSession(host);
+  if (!isSessionUsable(session)) {
+    process.stderr.write(`No valid session for ${host}. Sign in first: aem-mcp -H ${host} --login\n`);
+    process.exit(1);
+  }
+  process.stdout.write(`${cookieHeader(session!, `${normalizeHost(host)}/`)}\n`);
+  process.exit(0);
+} else if (logout) {
   const removed = await deleteSession(host);
   process.stderr.write(removed ? `Signed out: removed saved session for ${host}\n` : `No saved session for ${host}\n`);
   process.exit(0);

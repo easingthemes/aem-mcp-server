@@ -57,6 +57,44 @@ const LOGIN_PAGE = /\/libs\/granite\/core\/content\/login\.html/;
 const loginTokenOf = (session: AEMSession) =>
   session.cookies.find((c) => c.name === LOGIN_TOKEN_COOKIE)?.value || null;
 
+const decodeHtml = (text: string) => text.replace(/<[^>]*>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').trim();
+
+export type SlingHtmlResponse = {
+  format: 'sling-html';
+  status: number;
+  message?: string;
+  path?: string;
+  location?: string;
+  parentLocation?: string;
+  changeLog?: string;
+};
+
+/**
+ * Parses Sling's HTML status page (HtmlResponse): <div id="Status">200</div>,
+ * <div id="Message">, <div id="Path">, ... Returns null when the page has no Status.
+ */
+export function parseSlingHtmlResponse(html: string): SlingHtmlResponse | null {
+  const field = (id: string) => {
+    const m = html.match(new RegExp(`<div[^>]*id=["']${id}["'][^>]*>([\\s\\S]*?)</div>`, 'i'));
+    return m ? decodeHtml(m[1]) : undefined;
+  };
+  const statusText = field('Status');
+  const status = statusText ? parseInt(statusText, 10) : NaN;
+  if (!Number.isFinite(status)) return null;
+  const out: SlingHtmlResponse = { format: 'sling-html', status };
+  const message = field('Message');
+  const path = field('Path');
+  const location = field('Location');
+  const parentLocation = field('ParentLocation');
+  const changeLog = field('ChangeLog');
+  if (message) out.message = message;
+  if (path) out.path = path;
+  if (location) out.location = location;
+  if (parentLocation) out.parentLocation = parentLocation;
+  if (changeLog) out.changeLog = changeLog;
+  return out;
+}
+
 const isWrite = (options: RequestInit) => {
   const method = (options.method || 'GET').toUpperCase();
   return method !== 'GET' && method !== 'HEAD';
@@ -379,23 +417,12 @@ export class AEMFetch {
         throw error;
       }
       
-      // Handle empty responses (common for DELETE operations)
-      // 204 No Content or empty body should return null/empty object
-      if (response.status === 204 || response.status === 200) {
-        const contentType = response.headers.get('content-type') || '';
-        const contentLength = response.headers.get('content-length');
-        
-        // If it's a DELETE operation and no content, return empty object
-        if (options.method === 'DELETE' && (!contentLength || contentLength === '0')) {
-          return {};
-        }
-        
-        // If content-type is not JSON and no content, return empty object
-        if (!contentType.includes('application/json') && (!contentLength || contentLength === '0')) {
-          return {};
-        }
+      // Empty responses (204, or an explicit Content-Length of 0). Other bodies are
+      // read below: a missing Content-Length (chunked) does not mean an empty body.
+      if (response.status === 204 || response.headers.get('content-length') === '0') {
+        return isHtml ? '' : {};
       }
-      
+
       if (isHtml) {
         return response.text();
       }
@@ -419,7 +446,26 @@ export class AEMFetch {
             return { success: true, status: response.status };
           }
         }
-        throw new Error(`Failed to parse response as JSON: ${parseError.message}. Response: ${text.substring(0, 200)}`);
+        // Sling servlets (replication, wcmcommand, POST servlet) often answer with an
+        // HTML status page. Read its Status/Message instead of failing on JSON.
+        const sling = parseSlingHtmlResponse(text);
+        if (sling) {
+          if (sling.status >= 200 && sling.status < 300) {
+            return sling;
+          }
+          const error: any = new Error(`AEM ${options.method || 'GET'} failed: ${sling.status} - ${sling.message || ''}`);
+          error.status = sling.status;
+          error.response = { status: sling.status, data: text };
+          throw error;
+        }
+        const contentType = response.headers.get('content-type') || '';
+        if (contentType.includes('json')) {
+          const error: any = new Error(`AEM sent invalid JSON (HTTP ${response.status}): ${parseError.message}. Response starts with: ${text.substring(0, 200)}`);
+          error.status = response.status;
+          throw error;
+        }
+        // A 2xx with an HTML or text body is a success: return a short summary
+        return { status: response.status, contentType, text: text.length > 500 ? `${text.substring(0, 500)}...` : text };
       }
     } finally {
       if (timeoutId) clearTimeout(timeoutId);

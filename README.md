@@ -99,27 +99,32 @@ Options:
   -H, --host                         [string] [default: "http://localhost:4502"]
   -u, --user                                         [string] [default: "admin"]
   -p, --pass                                         [string] [default: "admin"]
-  -i, --id         clientId                               [string] [default: ""]
-  -s, --secret     clientSecret                           [string] [default: ""]
-  -a, --auth       Auth mode. auto: per instance: basic with user/pass (or OAuth
-                   S2S with id/secret); an --instances entry without user:pass
-                   uses admin/admin on localhost and browser SSO on any other
-                   host. browser: browser SSO for every instance
+  -i, --id              clientId                          [string] [default: ""]
+  -s, --secret          clientSecret                      [string] [default: ""]
+  -a, --auth            Auth mode. auto: per instance: basic with user/pass (or
+                        OAuth S2S with id/secret); an --instances entry without
+                        user:pass uses admin/admin on localhost and browser SSO
+                        on any other host. browser: browser SSO for every
+                        instance
                          [string] [choices: "auto", "browser"] [default: "auto"]
-      --login      Sign in to --host in a browser window, save the session, then
-                   exit                               [boolean] [default: false]
-      --logout     Delete the saved browser session for --host, then exit
+      --login           Sign in to --host in a browser window, save the session,
+                        then exit                     [boolean] [default: false]
+      --logout          Delete the saved browser session for --host, then exit
                                                       [boolean] [default: false]
+      --session-cookie  Print the Cookie header value of the saved browser
+                        session for --host (for scripts), then exit. Exit code 1
+                        if there is no valid session  [boolean] [default: false]
   -m, --mcpPort                                         [number] [default: 8502]
-      --mcpHost    Address to listen on. Default: 127.0.0.1, or all interfaces
-                   when MCP_USERNAME and MCP_PASSWORD are set           [string]
-  -t, --transport  Transport mode: http (default) or stdio
+      --mcpHost         Address to listen on. Default: 127.0.0.1, or all
+                        interfaces when MCP_USERNAME and MCP_PASSWORD are set
+                                                                        [string]
+  -t, --transport       Transport mode: http (default) or stdio
                            [string] [choices: "http", "stdio"] [default: "http"]
-  -I, --instances  Named AEM instances, "name:host[:port][:user:pass]"
-                   comma-separated, e.g. "local:http://localhost:4502:admin:admi
-                   n,qa:https://qa.example.com"           [string] [default: ""]
-      --version    Show version number                                 [boolean]
-  -h, --help       Show help                                           [boolean]
+  -I, --instances       Named AEM instances, "name:host[:port][:user:pass]"
+                        comma-separated, e.g. "local:http://localhost:4502:admin
+                        :admin,qa:https://qa.example.com" [string] [default: ""]
+      --version         Show version number                            [boolean]
+  -h, --help            Show help                                      [boolean]
 ```
 
 **Who can reach the MCP endpoint (HTTP transport):**
@@ -154,6 +159,7 @@ Each user signs in with their own SSO, the same as when they open AEM in the bro
 - The session is saved in `~/.aem-mcp/sessions/` (readable only by the user) and reused, also after a restart. When AEM ends the session, the browser opens again. The browser profile is kept, so the identity provider often remembers the user and the login is one click.
 - If the sign-in takes longer than 45 seconds, the first request returns a "please sign in, then retry" message. The browser window stays open, and the next request uses the new session.
 - To sign in before using the MCP client: `npx aem-mcp-server -H https://author-example.adobecqms.net --login`. To sign out: `--logout`.
+- Scripts can reuse the session: `npx aem-mcp-server -H https://author-example.adobecqms.net --session-cookie` prints the `Cookie` header value (exit code 1 when there is no valid session). For example: `curl -H "Cookie: $(npx aem-mcp-server -H "$HOST" --session-cookie)" "$HOST/content/site.json"`. Writes also need AEM's CSRF token from `/libs/granite/csrf/token.json`, sent as the `CSRF-Token` header.
 - Needs Google Chrome or Microsoft Edge on the machine, or set `AEM_MCP_BROWSER` to the path of a Chromium-based browser. It uses the optional `playwright-core` package; no browser is downloaded.
 - Works only where the MCP server runs on the user's own computer (stdio, or HTTP on localhost). A shared HTTP server can't open a browser for each user.
 - Writes send AEM's CSRF token automatically.
