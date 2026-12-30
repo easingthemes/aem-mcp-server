@@ -145,7 +145,8 @@ export class AEMFetch {
           `Sign-in to AEM (${this.config.host}) is needed. A browser window is open: ` +
           `please complete the SSO login there, then retry this request.`,
           undefined,
-          true,
+          // Not retried by safeExecute: the user has to act first
+          false,
         );
       }
       return session;
