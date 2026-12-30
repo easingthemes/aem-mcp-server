@@ -65,8 +65,12 @@ export class AEMConnector {
   loadConfig(params: CliParams = {}): AEMConnectorConfig {
     let auth: AEMAuth;
     
+    // Per-user SSO via browser login (session cookie)
+    if (params.auth === 'browser') {
+      auth = { browser: true };
+    }
     // OAuth Server-to-Server (client credentials)
-    if (params.id && params.secret) {
+    else if (params.id && params.secret) {
       auth = {
         clientId: params.id,
         clientSecret: params.secret,

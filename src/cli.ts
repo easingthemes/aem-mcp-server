@@ -5,6 +5,7 @@ import { hideBin } from 'yargs/helpers';
 import { startServer } from './index.js';
 import { startStdio } from './mcp/mcp.stdio.js';
 import { CliParams } from './types';
+import { browserLogin, deleteSession } from './aem/aem.browser-login.js';
 
 const argv = yargs(hideBin(process.argv)).options({
   host: { type: 'string', default: 'http://localhost:4502', alias: 'H' },
@@ -12,6 +13,15 @@ const argv = yargs(hideBin(process.argv)).options({
   pass: { type: 'string', default: 'admin', alias: 'p' },
   id: { type: 'string', default: '', alias: 'i', describe: 'clientId' },
   secret: { type: 'string', default: '', alias: 's', describe: 'clientSecret' },
+  auth: {
+    type: 'string',
+    default: 'auto' as const,
+    alias: 'a',
+    describe: 'Auth mode. auto: basic (user/pass) or OAuth S2S (id/secret). browser: each user signs in with their own SSO in a browser window',
+    choices: ['auto', 'browser'] as const,
+  },
+  login: { type: 'boolean', default: false, describe: 'Sign in to --host in a browser window, save the session, then exit' },
+  logout: { type: 'boolean', default: false, describe: 'Delete the saved browser session for --host, then exit' },
   mcpPort: { type: 'number', default: 8502, alias: 'm' },
   mcpHost: {
     type: 'string',
@@ -39,10 +49,23 @@ if (argv.help) {
   process.exit(0);
 }
 
-const { host, user, pass, mcpPort, mcpHost, id, secret, transport, instances } = argv;
-const params: CliParams = { host, user, pass, mcpPort, mcpHost, id, secret, instances };
+const { host, user, pass, mcpPort, mcpHost, id, secret, transport, instances, auth, login, logout } = argv;
+const params: CliParams = { host, user, pass, mcpPort, mcpHost, id, secret, instances, auth };
 
-if (transport === 'stdio') {
+if (logout) {
+  const removed = await deleteSession(host);
+  process.stderr.write(removed ? `Signed out: removed saved session for ${host}\n` : `No saved session for ${host}\n`);
+  process.exit(0);
+} else if (login) {
+  try {
+    await browserLogin(host);
+    process.stderr.write(`Signed in to ${host}\n`);
+    process.exit(0);
+  } catch (error: any) {
+    process.stderr.write(`Login failed: ${error.message}\n`);
+    process.exit(1);
+  }
+} else if (transport === 'stdio') {
   startStdio(params);
 } else {
   startServer(params);

@@ -4,6 +4,8 @@ export type CliParams = {
   pass?: string;
   id?: string;
   secret?: string;
+  /** 'browser' = per-user SSO login in a browser window; otherwise basic or OAuth S2S from the given credentials */
+  auth?: 'auto' | 'browser';
   mcpPort?: number;
   mcpHost?: string;
   transport?: 'http' | 'stdio';
@@ -17,4 +19,5 @@ export type InstanceConfig = {
   pass: string;
   id?: string;
   secret?: string;
+  auth?: 'auto' | 'browser';
 };
