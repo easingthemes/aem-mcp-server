@@ -102,6 +102,13 @@ Options:
   -p, --pass                                         [string] [default: "admin"]
   -i, --id         clientId                               [string] [default: ""]
   -s, --secret     clientSecret                           [string] [default: ""]
+  -a, --auth       Auth mode. auto: basic (user/pass) or OAuth S2S (id/secret).
+                   browser: each user signs in with their own SSO in a browser
+                   window   [string] [choices: "auto", "browser"] [default: "auto"]
+      --login      Sign in to --host in a browser window, save the session, then
+                   exit                               [boolean] [default: false]
+      --logout     Delete the saved browser session for --host, then exit
+                                                      [boolean] [default: false]
   -m, --mcpPort                                         [number] [default: 8502]
       --mcpHost    Address to listen on. Default: 127.0.0.1, or all interfaces
                    when MCP_USERNAME and MCP_PASSWORD are set           [string]
@@ -123,12 +130,38 @@ Options:
 **Authentication:**
 - For **AEMaaCS**, use `clientId` and `clientSecret` for OAuth S2S authentication. [More info](https://developer.adobe.com/developer-console/docs/guides/authentication/ServerToServerAuthentication/implementation).
 - For **self-hosted AEM**, use `user`/`pass`. Default credentials are `admin:admin`.
+- For **per-user SSO** (AEM Managed Services, on-prem with SAML or IMS login, AEMaaCS), use `--auth browser`. See below.
+
+**Per-user SSO login (`--auth browser`):**
+
+Each user signs in with their own SSO, the same as when they open AEM in the browser. The MCP server then works as that user, with that user's AEM permissions. No passwords or tokens go in the config.
+
+```json
+{
+  "mcpServers": {
+    "AEM": {
+      "command": "npx",
+      "args": ["-y", "aem-mcp-server", "-t", "stdio", "-H", "https://author-example.adobecqms.net", "--auth", "browser"]
+    }
+  }
+}
+```
+
+- On the first request, a browser window opens on the AEM login page. The user signs in as usual and the window closes by itself.
+- The session is saved in `~/.aem-mcp/sessions/` (readable only by the user) and reused, also after a restart. When AEM ends the session, the browser opens again. The browser profile is kept, so the identity provider often remembers the user and the login is one click.
+- If the sign-in takes longer than 45 seconds, the first request returns a "please sign in, then retry" message. The browser window stays open, and the next request uses the new session.
+- To sign in before using the MCP client: `npx aem-mcp-server -H https://author-example.adobecqms.net --login`. To sign out: `--logout`.
+- Needs Google Chrome or Microsoft Edge on the machine, or set `AEM_MCP_BROWSER` to the path of a Chromium-based browser. It uses the optional `playwright-core` package; no browser is downloaded.
+- Works only where the MCP server runs on the user's own computer (stdio, or HTTP on localhost). A shared HTTP server can't open a browser for each user.
+- Writes send AEM's CSRF token automatically.
+- Environment variables: `AEM_MCP_HOME` (default `~/.aem-mcp`), `AEM_MCP_BROWSER`, `AEM_MCP_LOGIN_WAIT_MS` (default `45000`).
 
 **Multi-instance:** Connect to multiple AEM instances simultaneously:
 ```sh
 aem-mcp --instances "author:http://localhost:4502:admin:admin,publish:http://localhost:4503:admin:admin"
 ```
 All tools will get an `instance` parameter to target a specific instance.
+With `--auth browser`, user and password can be left out: `--auth browser --instances "stage:https://author-stage.example.com,prod:https://author-prod.example.com"`.
 
 ---
 

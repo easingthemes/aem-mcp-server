@@ -8,6 +8,7 @@ import { LOGGER } from '../utils/logger.js';
  *
  * Parse format: "name:host:user:pass,name2:host2:user2:pass2"
  * URLs with protocol: "name:https://host:user:pass"
+ * With --auth browser, user/pass are not needed: "name:https://host"
  */
 export class InstanceRegistry {
   private handlers: Map<string, MCPRequestHandler> = new Map();
@@ -23,6 +24,7 @@ export class InstanceRegistry {
         pass: inst.pass,
         id: inst.id,
         secret: inst.secret,
+        auth: inst.auth,
       };
       this.handlers.set(inst.name, new MCPRequestHandler(handlerParams));
       LOGGER.log(`Registered AEM instance: "${inst.name}" → ${inst.host}`);
@@ -39,7 +41,8 @@ export class InstanceRegistry {
 
       for (const entry of entries) {
         const parts = entry.split(':');
-        if (parts.length < 4) {
+        const browserAuth = params.auth === 'browser';
+        if (parts.length < (browserAuth ? 2 : 4)) {
           LOGGER.error(`Invalid instance format: "${entry}" — expected "name:host:user:pass" or "name:https://host:user:pass"`);
           continue;
         }
@@ -72,6 +75,7 @@ export class InstanceRegistry {
           host,
           user: user || 'admin',
           pass: pass || 'admin',
+          auth: params.auth,
         });
       }
 
@@ -88,6 +92,7 @@ export class InstanceRegistry {
       pass: params.pass || 'admin',
       id: params.id,
       secret: params.secret,
+      auth: params.auth,
     }];
   }
 

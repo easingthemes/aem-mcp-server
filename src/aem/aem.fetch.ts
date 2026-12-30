@@ -1,5 +1,15 @@
 import { getAccessToken } from './aem.auth.js';
 import { LOGGER } from '../utils/logger.js';
+import {
+  AEMSession,
+  browserLogin,
+  cookieHeader,
+  isSessionUsable,
+  LOGIN_TOKEN_COOKIE,
+  loadSession,
+  looksLikeLoginRedirect,
+} from './aem.browser-login.js';
+import { AEM_ERROR_CODES, createAEMError } from './aem.errors.js';
 
 export type AEMBasicAuth = {
   username: string;
@@ -9,6 +19,7 @@ export type AEMBasicAuth = {
   accessToken?: undefined;
   refreshToken?: undefined;
   redirectUri?: undefined;
+  browser?: undefined;
 };
 
 export type AEMOAuthServerToServer = {
@@ -20,9 +31,36 @@ export type AEMOAuthServerToServer = {
   accessToken?: undefined;
   refreshToken?: undefined;
   redirectUri?: undefined;
+  browser?: undefined;
 };
 
-export type AEMAuth = AEMBasicAuth | AEMOAuthServerToServer;
+/** Per-user SSO: the user signs in in a browser window, the AEM session cookie is reused. */
+export type AEMBrowserAuth = {
+  browser: true;
+  username?: undefined;
+  password?: undefined;
+  clientId?: undefined;
+  clientSecret?: undefined;
+  accessToken?: undefined;
+  refreshToken?: undefined;
+  redirectUri?: undefined;
+};
+
+export type AEMAuth = AEMBasicAuth | AEMOAuthServerToServer | AEMBrowserAuth;
+
+/** How long a tool call waits for a browser login before it returns and asks to retry. */
+const LOGIN_WAIT_MS = parseInt(process.env.AEM_MCP_LOGIN_WAIT_MS || '45000');
+/** AEM CSRF tokens live 10 minutes; refresh well before that. */
+const CSRF_TTL_MS = 4 * 60 * 1000;
+const LOGIN_PAGE = /\/libs\/granite\/core\/content\/login\.html/;
+
+const loginTokenOf = (session: AEMSession) =>
+  session.cookies.find((c) => c.name === LOGIN_TOKEN_COOKIE)?.value || null;
+
+const isWrite = (options: RequestInit) => {
+  const method = (options.method || 'GET').toUpperCase();
+  return method !== 'GET' && method !== 'HEAD';
+};
 
 export type AEMFetchConfig = {
   host: string;
@@ -37,6 +75,11 @@ export class AEMFetch {
   private readonly config: AEMFetchConfig;
   private token: string;
   private tokenExpiry: number;
+  private session: AEMSession | null = null;
+  private pendingLogin: Promise<AEMSession> | null = null;
+  private csrf: { token: string; expiry: number } | null = null;
+  /** login-token AEM no longer accepts: never reuse it from the session file */
+  private rejectedLoginToken: string | null = null;
 
   constructor(config: AEMFetchConfig) {
     this.config = config;
@@ -45,29 +88,142 @@ export class AEMFetch {
     this.tokenExpiry = 0;
   }
 
+  private isBrowserAuth(): boolean {
+    return Boolean(this.config.auth.browser);
+  }
+
   /**
    * Initializes the fetch instance with authentication token.
    * Must be called before making requests.
    */
   async init() {
-    this.token = await this.getAuthToken(this.config.auth);
+    if (this.isBrowserAuth()) {
+      // Do not open a browser at startup: the first request signs in when needed.
+      this.session = await loadSession(this.config.host);
+    } else {
+      this.token = await this.getAuthToken(this.config.auth);
+    }
     this.fetch = this.getFetchInstance();
+  }
+
+  /**
+   * Browser auth: makes sure a usable AEM session exists. Reuses a session saved by
+   * another process, otherwise opens the browser login. If the user needs longer than
+   * LOGIN_WAIT_MS, the call fails with a "retry" message while the login keeps going.
+   */
+  private async ensureSession(): Promise<AEMSession> {
+    if (this.session && isSessionUsable(this.session)) {
+      return this.session;
+    }
+    if (!this.pendingLogin) {
+      const fromDisk = await loadSession(this.config.host);
+      if (fromDisk && isSessionUsable(fromDisk) && loginTokenOf(fromDisk) !== this.rejectedLoginToken) {
+        this.session = fromDisk;
+        return fromDisk;
+      }
+      this.csrf = null;
+      this.pendingLogin = browserLogin(this.config.host)
+        .then((session) => {
+          this.session = session;
+          return session;
+        })
+        .finally(() => {
+          this.pendingLogin = null;
+        });
+      // Avoid an unhandled rejection when nobody is waiting any more
+      this.pendingLogin.catch(() => undefined);
+    }
+    let timer: NodeJS.Timeout | undefined;
+    const waitLimit = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), LOGIN_WAIT_MS);
+    });
+    try {
+      const session = await Promise.race([this.pendingLogin, waitLimit]);
+      if (!session) {
+        throw createAEMError(
+          AEM_ERROR_CODES.AUTHENTICATION_FAILED,
+          `Sign-in to AEM (${this.config.host}) is needed. A browser window is open: ` +
+          `please complete the SSO login there, then retry this request.`,
+          undefined,
+          true,
+        );
+      }
+      return session;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  private async getCsrfToken(session: AEMSession): Promise<string> {
+    if (this.csrf && Date.now() < this.csrf.expiry) {
+      return this.csrf.token;
+    }
+    const url = this.buildUrlWithParams('/libs/granite/csrf/token.json');
+    try {
+      const res = await fetch(url, {
+        headers: { Cookie: cookieHeader(session, url), Accept: 'application/json' },
+        redirect: 'manual',
+      });
+      if (res.ok) {
+        const data: any = await res.json();
+        if (data?.token) {
+          this.csrf = { token: data.token, expiry: Date.now() + CSRF_TTL_MS };
+          return data.token;
+        }
+      }
+    } catch (error: any) {
+      LOGGER.warn(`Could not get AEM CSRF token: ${error.message}`);
+    }
+    return '';
+  }
+
+  /** True when the response means the credentials or session must be renewed. */
+  private needsReauth(url: string, response: Response): boolean {
+    if (!this.isBrowserAuth()) {
+      return response.status === 401;
+    }
+    if (LOGIN_PAGE.test(new URL(url).pathname)) {
+      return false;
+    }
+    return looksLikeLoginRedirect(this.config.host, response);
+  }
+
+  /** Sends a request; renews auth once on 401 / login redirect, and the CSRF token once on 403. */
+  private async send(url: string, options: RequestInit): Promise<Response> {
+    let response = await this.fetch!(url, options);
+    if (this.needsReauth(url, response)) {
+      LOGGER.warn(`AEM request to ${url} was not authenticated (${response.status}). Renewing authentication...`);
+      await this.refreshAuthToken();
+      response = await this.fetch!(url, options);
+    } else if (this.isBrowserAuth() && response.status === 403 && isWrite(options)) {
+      this.csrf = null;
+      response = await this.fetch!(url, options);
+    }
+    return response;
   }
 
   /**
    * Returns a fetch instance with proper headers for AEM authentication.
    */
   private getFetchInstance(): FetchInstance {
-    return (input: RequestInfo, init: RequestInit = {}): Promise<Response> => {
+    return async (input: RequestInfo, init: RequestInit = {}): Promise<Response> => {
       // Work with existing headers - create new Headers object to avoid mutating the original
       const headers = init.headers instanceof Headers 
         ? new Headers(init.headers) 
         : new Headers(init.headers || {});
       
-      // Always set Authorization (required for all requests)
-      // Use Bearer for OAuth server-to-server, Basic for username/password
+      // Always set auth (required for all requests)
+      // Cookie session for browser SSO, Bearer for OAuth server-to-server, Basic for username/password
       const isOAuth = this.config.auth.clientId && !this.config.auth.username;
-      if (isOAuth) {
+      if (this.isBrowserAuth()) {
+        const session = await this.ensureSession();
+        const url = typeof input === 'string' ? input : input.url;
+        headers.set('Cookie', cookieHeader(session, url));
+        if (isWrite(init) && !headers.has('CSRF-Token')) {
+          const csrfToken = await this.getCsrfToken(session);
+          if (csrfToken) headers.set('CSRF-Token', csrfToken);
+        }
+      } else if (isOAuth) {
         headers.set('Authorization', `Bearer ${this.token}`);
       } else {
         headers.set('Authorization', `Basic ${this.token}`);
@@ -90,6 +246,11 @@ export class AEMFetch {
   }
 
   async getAuthToken(config: AEMAuth): Promise<string> {
+    // Browser SSO uses the session cookie, not a token
+    if (config.browser) {
+      return '';
+    }
+
     // OAuth Server-to-Server (client credentials)
     if (config.clientId && config.clientSecret) {
       const now = Date.now();
@@ -111,6 +272,13 @@ export class AEMFetch {
   }
 
   async refreshAuthToken() {
+    if (this.isBrowserAuth()) {
+      if (this.session) this.rejectedLoginToken = loginTokenOf(this.session);
+      this.session = null;
+      this.csrf = null;
+      await this.ensureSession();
+      return;
+    }
     this.token = ''; // Reset token to force refresh
     this.tokenExpiry = 0; // Reset expiry
     this.token = await this.getAuthToken(this.config.auth);
@@ -174,12 +342,7 @@ export class AEMFetch {
     options.redirect = options.redirect || 'follow';
     let response: Response;
     try {
-      response = await this.fetch(url, options);
-      if (response.status === 401) {
-        LOGGER.warn(`AEM request to ${url} returned 401 Unauthorized. Attempting to refresh token...`);
-        await this.refreshAuthToken();
-        response = await this.fetch(url, options);
-      }
+      response = await this.send(url, options);
       // Handle redirect status codes (300-399) - fetch should follow automatically, but log if it doesn't
       if (response.status >= 300 && response.status < 400 && !response.ok) {
         const location = response.headers.get('Location');
@@ -382,24 +545,12 @@ export class AEMFetch {
     }
     
     try {
-      const response = await this.fetch(fullUrl, {
+      return await this.send(fullUrl, {
         ...options,
         method: 'POST',
         body,
         headers
       });
-      
-      if (response.status === 401) {
-        await this.refreshAuthToken();
-        return await this.fetch(fullUrl, {
-          ...options,
-          method: 'POST',
-          body,
-          headers: new Headers(headers)
-        });
-      }
-      
-      return response;
     } finally {
       if (timeoutId) clearTimeout(timeoutId);
     }
