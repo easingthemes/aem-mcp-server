@@ -96,15 +96,16 @@ Then point your AI agent to the URL:
 
 ```
 Options:
-      --version    Show version number                                 [boolean]
   -H, --host                         [string] [default: "http://localhost:4502"]
   -u, --user                                         [string] [default: "admin"]
   -p, --pass                                         [string] [default: "admin"]
   -i, --id         clientId                               [string] [default: ""]
   -s, --secret     clientSecret                           [string] [default: ""]
-  -a, --auth       Auth mode. auto: basic (user/pass) or OAuth S2S (id/secret).
-                   browser: each user signs in with their own SSO in a browser
-                   window   [string] [choices: "auto", "browser"] [default: "auto"]
+  -a, --auth       Auth mode. auto: per instance: basic with user/pass (or OAuth
+                   S2S with id/secret); an --instances entry without user:pass
+                   uses admin/admin on localhost and browser SSO on any other
+                   host. browser: browser SSO for every instance
+                         [string] [choices: "auto", "browser"] [default: "auto"]
       --login      Sign in to --host in a browser window, save the session, then
                    exit                               [boolean] [default: false]
       --logout     Delete the saved browser session for --host, then exit
@@ -114,8 +115,10 @@ Options:
                    when MCP_USERNAME and MCP_PASSWORD are set           [string]
   -t, --transport  Transport mode: http (default) or stdio
                            [string] [choices: "http", "stdio"] [default: "http"]
-  -I, --instances  Named AEM instances: "local:http://localhost:4502:admin:admin
-                   ,qa:https://qa.example.com:user:pass"  [string] [default: ""]
+  -I, --instances  Named AEM instances, "name:host[:port][:user:pass]"
+                   comma-separated, e.g. "local:http://localhost:4502:admin:admi
+                   n,qa:https://qa.example.com"           [string] [default: ""]
+      --version    Show version number                                 [boolean]
   -h, --help       Show help                                           [boolean]
 ```
 
@@ -130,7 +133,7 @@ Options:
 **Authentication:**
 - For **AEMaaCS**, use `clientId` and `clientSecret` for OAuth S2S authentication. [More info](https://developer.adobe.com/developer-console/docs/guides/authentication/ServerToServerAuthentication/implementation).
 - For **self-hosted AEM**, use `user`/`pass`. Default credentials are `admin:admin`.
-- For **per-user SSO** (AEM Managed Services, on-prem with SAML or IMS login, AEMaaCS), use `--auth browser`. See below.
+- For **per-user SSO** (AEM Managed Services, on-prem with SAML or IMS login, AEMaaCS), use `--auth browser`, or leave out user:pass for that entry in `--instances`. See below.
 
 **Per-user SSO login (`--auth browser`):**
 
@@ -156,12 +159,48 @@ Each user signs in with their own SSO, the same as when they open AEM in the bro
 - Writes send AEM's CSRF token automatically.
 - Environment variables: `AEM_MCP_HOME` (default `~/.aem-mcp`), `AEM_MCP_BROWSER`, `AEM_MCP_LOGIN_WAIT_MS` (default `45000`).
 
+**Saved session file (supported format):**
+
+Other tools may read the saved SSO session, for example to sign a Playwright browser in to the same AEM host. This format is stable: a change to it is a breaking change, and a test guards it.
+
+- Path: `${AEM_MCP_HOME:-~/.aem-mcp}/sessions/<key>.json`, file mode `0600`.
+- `<key>`: the first 16 hex characters of `sha256(host)`, where `host` is the AEM URL as given (`https://author.example.com`) with trailing `/` removed.
+- Content (JSON):
+  ```json
+  {
+    "host": "https://author.example.com",
+    "cookies": [
+      { "name": "login-token", "value": "...", "domain": "author.example.com", "path": "/", "expires": 1767225600 }
+    ],
+    "savedAt": 1767182400000
+  }
+  ```
+  - `cookies`: the cookies the browser holds for the host after sign-in, including `login-token`. `expires` is in seconds since the epoch, `-1` for a session cookie (Playwright's cookie format).
+  - `savedAt`: milliseconds since the epoch.
+- The file holds a live AEM session: treat it like a password and never log or share it.
+
 **Multi-instance:** Connect to multiple AEM instances simultaneously:
 ```sh
 aem-mcp --instances "author:http://localhost:4502:admin:admin,publish:http://localhost:4503:admin:admin"
 ```
-All tools will get an `instance` parameter to target a specific instance.
-With `--auth browser`, user and password can be left out: `--auth browser --instances "stage:https://author-stage.example.com,prod:https://author-prod.example.com"`.
+All tools will get an `instance` parameter to target a specific instance. The first entry is the default.
+
+Entry format: `name:host[:port][:user:pass]`. The host may start with `http://` or `https://` (without one, `http://` is used). The password may contain `:`.
+
+Auth is chosen per entry. With the default `--auth auto`:
+
+| Entry | Auth |
+|---|---|
+| has `user:pass` | basic auth with those credentials |
+| no `user:pass`, host is `localhost` or a loopback address | basic auth `admin:admin` |
+| no `user:pass`, any other host | browser SSO (`--auth browser` behavior for that entry) |
+
+Default credentials are never sent to a remote host. With `--auth browser`, every entry uses browser SSO and any `user:pass` is ignored.
+
+Local AEM with admin, QA over SSO:
+```sh
+aem-mcp -t stdio -I "local:http://localhost:4502:admin:admin,qa:https://qa-author.example.com"
+```
 
 ---
 

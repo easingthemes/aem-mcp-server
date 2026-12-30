@@ -15,9 +15,11 @@ export type CliParams = {
 export type InstanceConfig = {
   name: string;
   host: string;
-  user: string;
-  pass: string;
+  /** Absent for browser SSO */
+  user?: string;
+  pass?: string;
   id?: string;
   secret?: string;
-  auth?: 'auto' | 'browser';
+  /** 'browser' = SSO in a browser window; 'auto' = basic (user/pass) or OAuth S2S (id/secret) */
+  auth: 'auto' | 'browser';
 };

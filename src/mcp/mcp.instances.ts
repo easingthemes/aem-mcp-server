@@ -1,14 +1,78 @@
 import { MCPRequestHandler } from './mcp.aem-handler.js';
 import { CliParams, InstanceConfig } from '../types.js';
 import { LOGGER } from '../utils/logger.js';
+import { isLocalName } from '../server/app.guard.js';
+
+const INSTANCE_FORMAT = 'expected "name:host[:port][:user:pass]", e.g. "qa:https://qa.example.com" or "local:http://localhost:4502:admin:admin"';
+
+/**
+ * Parses one --instances entry: name:host[:port][:user:pass]. The host may carry a
+ * protocol (http://, https://); without one, http:// is added. The password may
+ * contain ":".
+ *
+ * Auth is decided per entry:
+ * - mode "browser": browser SSO for every entry (user/pass are ignored)
+ * - mode "auto", entry with user:pass: basic auth
+ * - mode "auto", no user:pass, localhost/loopback host: basic auth admin/admin
+ * - mode "auto", no user:pass, any other host: browser SSO. Default credentials
+ *   are never sent to a remote host.
+ */
+export function parseInstanceEntry(
+  entry: string,
+  mode: CliParams['auth'] = 'auto',
+): InstanceConfig | { name: string; error: string } {
+  const parts = entry.split(':');
+  const name = parts[0]?.trim();
+  if (!name || parts.length < 2) {
+    return { name: entry, error: INSTANCE_FORMAT };
+  }
+
+  let host: string;
+  let idx: number;
+  if (/^https?$/i.test(parts[1]) && parts[2]?.startsWith('//')) {
+    host = `${parts[1]}:${parts[2]}`;
+    idx = 3;
+  } else {
+    host = `http://${parts[1]}`;
+    idx = 2;
+  }
+  if (parts[idx] !== undefined && /^\d+$/.test(parts[idx])) {
+    host += `:${parts[idx]}`;
+    idx++;
+  }
+  if (!/^https?:\/\/[^/]+/i.test(host)) {
+    return { name, error: `missing host; ${INSTANCE_FORMAT}` };
+  }
+
+  const user = parts[idx] ?? '';
+  const pass = parts.slice(idx + 1).join(':');
+  if ((user === '') !== (pass === '')) {
+    return { name, error: `user and password must be given together; ${INSTANCE_FORMAT}` };
+  }
+
+  if (mode === 'browser') {
+    return { name, host, auth: 'browser' };
+  }
+  if (user) {
+    return { name, host, user, pass, auth: 'auto' };
+  }
+  if (isLocalName(host)) {
+    return { name, host, user: 'admin', pass: 'admin', auth: 'auto' };
+  }
+  return { name, host, auth: 'browser' };
+}
+
+function describeAuth(inst: InstanceConfig): string {
+  if (inst.auth === 'browser') return 'browser SSO';
+  if (inst.id && inst.secret) return 'OAuth S2S';
+  return 'basic auth';
+}
 
 /**
  * Registry of named AEM instances. Each instance has its own MCPRequestHandler
  * with independent connection config (host, auth).
  *
- * Parse format: "name:host:user:pass,name2:host2:user2:pass2"
- * URLs with protocol: "name:https://host:user:pass"
- * With --auth browser, user/pass are not needed: "name:https://host"
+ * Parse format: "name:host[:port][:user:pass],name2:..." (see parseInstanceEntry)
  */
 export class InstanceRegistry {
   private handlers: Map<string, MCPRequestHandler> = new Map();
@@ -27,7 +91,7 @@ export class InstanceRegistry {
         auth: inst.auth,
       };
       this.handlers.set(inst.name, new MCPRequestHandler(handlerParams));
-      LOGGER.log(`Registered AEM instance: "${inst.name}" → ${inst.host}`);
+      LOGGER.log(`Registered AEM instance: "${inst.name}" → ${inst.host} (${describeAuth(inst)})`);
     }
 
     this.defaultInstance = instances[0].name;
@@ -40,43 +104,12 @@ export class InstanceRegistry {
       const instances: InstanceConfig[] = [];
 
       for (const entry of entries) {
-        const parts = entry.split(':');
-        const browserAuth = params.auth === 'browser';
-        if (parts.length < (browserAuth ? 2 : 4)) {
-          LOGGER.error(`Invalid instance format: "${entry}" — expected "name:host:user:pass" or "name:https://host:user:pass"`);
+        const parsed = parseInstanceEntry(entry, params.auth);
+        if ('error' in parsed) {
+          LOGGER.error(`Invalid instance "${parsed.name}": ${parsed.error}`);
           continue;
         }
-
-        let name: string, host: string, user: string, pass: string;
-
-        if (parts[1]?.startsWith('//') || parts[2]?.startsWith('//')) {
-          name = parts[0];
-          // Reconstruct protocol://host, then check if next part is a numeric port
-          host = parts[1] + ':' + parts[2];
-          let nextIdx = 3;
-          if (parts[nextIdx] && /^\d+$/.test(parts[nextIdx])) {
-            host += ':' + parts[nextIdx];
-            nextIdx++;
-          }
-          user = parts[nextIdx] || 'admin';
-          pass = parts.slice(nextIdx + 1).join(':') || 'admin';
-        } else {
-          name = parts[0];
-          host = parts[1];
-          user = parts[2];
-          pass = parts.slice(3).join(':');
-          if (!host.startsWith('http')) {
-            host = `http://${host}`;
-          }
-        }
-
-        instances.push({
-          name,
-          host,
-          user: user || 'admin',
-          pass: pass || 'admin',
-          auth: params.auth,
-        });
+        instances.push(parsed);
       }
 
       if (instances.length === 0) {
@@ -92,7 +125,7 @@ export class InstanceRegistry {
       pass: params.pass || 'admin',
       id: params.id,
       secret: params.secret,
-      auth: params.auth,
+      auth: params.auth === 'browser' ? 'browser' : 'auto',
     }];
   }
 
