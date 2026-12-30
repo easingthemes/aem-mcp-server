@@ -64,7 +64,9 @@ export class MCPRequestHandler {
         case 'listPages':
           return await this.aemConnector.listPages(params.siteRoot || params.path || '/content', params.depth || 1, params.limit || 20);
         case 'getNodeContent':
-          return await this.aemConnector.getNodeContent(params.path, params.depth || 1, params.verbosity);
+          return await this.aemConnector.getNodeContent(params.path, params.depth ?? 1, params.verbosity, params.maxValueLength);
+        case 'getProperty':
+          return await this.aemConnector.getProperty(params.path, params.name);
         case 'listChildren':
           return await this.aemConnector.listChildren(params.path);
         case 'getPageProperties':
@@ -94,6 +96,10 @@ export class MCPRequestHandler {
           return await this.aemConnector.deleteComponent(params);
         case 'unpublishContent':
           return await this.aemConnector.unpublishContent(params);
+        case 'createPageVersion':
+          return await this.aemConnector.createPageVersion(params);
+        case 'exportContent':
+          return await this.aemConnector.exportContent(params);
         case 'activatePage':
           return await this.aemConnector.activatePage(params);
         case 'deactivatePage':

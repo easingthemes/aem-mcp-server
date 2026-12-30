@@ -10,7 +10,16 @@ const JCR_INTERNAL_PROPS = new Set([
 const ALWAYS_KEEP = new Set(['jcr:primaryType', 'jcr:title', 'jcr:description']);
 const SUMMARY_PROPS = new Set(['jcr:primaryType', 'sling:resourceType', 'jcr:title', 'cq:template']);
 
-export function filterProperties(obj: Record<string, any>, verbosity: string = 'standard'): Record<string, any> {
+/** Default cut-off for long string values in "standard" verbosity. */
+export const DEFAULT_MAX_VALUE_LENGTH = 500;
+
+const isChildNode = (value: unknown) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+/**
+ * Filters a node's properties by verbosity. Long strings are cut in "standard" mode
+ * after maxValueLength characters (0 = never cut). "full" returns everything as is.
+ */
+export function filterProperties(obj: Record<string, any>, verbosity: string = 'standard', maxValueLength: number = DEFAULT_MAX_VALUE_LENGTH): Record<string, any> {
   if (verbosity === 'full') return obj;
 
   const filtered: Record<string, any> = {};
@@ -24,8 +33,8 @@ export function filterProperties(obj: Record<string, any>, verbosity: string = '
     } else {
       // Standard: exclude JCR internals
       if (!JCR_INTERNAL_PROPS.has(key)) {
-        filtered[key] = typeof value === 'string' && value.length > 500
-          ? value.substring(0, 500) + '...[truncated, use getNodeContent for full]'
+        filtered[key] = typeof value === 'string' && maxValueLength > 0 && value.length > maxValueLength
+          ? `${value.substring(0, maxValueLength)}...[truncated: ${value.length} characters in total. For the full value use getNodeContent with maxValueLength: 0, or getProperty]`
           : value;
       }
     }
@@ -33,15 +42,20 @@ export function filterProperties(obj: Record<string, any>, verbosity: string = '
   return filtered;
 }
 
-export function filterNodeTree(node: Record<string, any>, verbosity: string = 'standard', depth: number = 0, maxDepth: number = 3): Record<string, any> {
+/**
+ * Filters a node tree. Child nodes are always kept (in "summary" too, so their
+ * names are listed), and filtered with the same rules.
+ */
+export function filterNodeTree(node: Record<string, any>, verbosity: string = 'standard', depth: number = 0, maxDepth: number = 3, maxValueLength: number = DEFAULT_MAX_VALUE_LENGTH): Record<string, any> {
   if (verbosity === 'full') return node;
 
-  const filtered = filterProperties(node, verbosity);
+  const filtered = filterProperties(node, verbosity, maxValueLength);
 
-  // Recursively filter child nodes
-  for (const [key, value] of Object.entries(filtered)) {
-    if (value && typeof value === 'object' && !Array.isArray(value) && depth < maxDepth) {
-      filtered[key] = filterNodeTree(value, verbosity, depth + 1, maxDepth);
+  for (const [key, value] of Object.entries(node)) {
+    if (isChildNode(value)) {
+      filtered[key] = depth < maxDepth
+        ? filterNodeTree(value, verbosity, depth + 1, maxDepth, maxValueLength)
+        : filterProperties(value, 'summary');
     }
   }
 

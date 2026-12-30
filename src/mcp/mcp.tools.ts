@@ -32,8 +32,13 @@ const contentSchemas = {
   }).passthrough(),
   getNodeContent: z.object({
     path: z.string().describe('JCR node path'),
-    depth: z.number().optional().describe('Depth to traverse'),
+    depth: z.number().int().min(0).max(10).optional().describe('Levels of child nodes to include: 0 = the node only, 1 (default) = direct children'),
     verbosity: verbosityField,
+    maxValueLength: z.number().int().min(0).optional().describe('In standard verbosity, cut string values longer than this (default 500). 0 = never cut'),
+  }).passthrough(),
+  getProperty: z.object({
+    path: z.string().describe('JCR node path'),
+    name: z.string().describe('Property name, e.g. text or jcr:title'),
   }).passthrough(),
   listChildren: z.object({
     path: z.string().describe('Parent node path'),
@@ -78,6 +83,16 @@ const pageSchemas = {
   activatePage: z.object({
     pagePath: z.string().describe('Path to the page'),
     activateTree: z.boolean().optional().describe('Activate entire tree'),
+  }).passthrough(),
+  createPageVersion: z.object({
+    pagePath: z.string().describe('Path to the page'),
+    label: z.string().optional().describe('Version label (must be unique for the page)'),
+    comment: z.string().optional().describe('Version comment'),
+  }).passthrough(),
+  exportContent: z.object({
+    path: z.string().describe('Root of the subtree to export, e.g. /content/mysite/en'),
+    file: z.string().describe('Local file to write the JSON to (on the machine running this MCP server). Must end in .json'),
+    overwrite: z.boolean().optional().describe('Replace the file if it exists (default false)'),
   }).passthrough(),
   deactivatePage: z.object({
     pagePath: z.string().describe('Path to the page'),
@@ -182,7 +197,10 @@ const searchSchemas = {
     type: z.string().optional().describe('Content type'),
     fulltext: z.string().optional().describe('Fulltext search term'),
     path: z.string().optional().describe('Search path'),
-    limit: z.number().optional().describe('Maximum number of results'),
+    limit: z.number().int().min(-1).optional().describe('Maximum number of results (QueryBuilder p.limit). Default 20; -1 returns all'),
+    offset: z.number().int().min(0).optional().describe('Results to skip, for paging (p.offset). Use nextOffset from the previous response'),
+    excerpt: z.boolean().optional().describe('With fulltext: return text excerpts (default true)'),
+    includeRaw: z.boolean().optional().describe('Also return the raw QueryBuilder response (default false; doubles the response size)'),
   }).passthrough(),
   executeJCRQuery: z.object({
     query: z.string().describe('JCR query'),
@@ -335,9 +353,10 @@ export const toolDescriptions: Record<ToolName, string> = {
   getPageContent: 'Get complete page content including resolved Experience Fragments and Content Fragments. Returns full content tree. For text-only extraction, use getPageTextContent. For raw JCR nodes, use getNodeContent.',
   listPages: 'List child pages directly under a path (non-recursive, structural). For finding pages by content or name, use enhancedPageSearch instead.',
   getNodeContent: 'Get raw JCR node properties at a specific path and depth. Low-level tool — use getPageContent for pages or scanPageComponents for component discovery.',
+  getProperty: 'Get one property value exactly as stored in AEM, never truncated (e.g. long rich text, legal text). Use for exact reads and to verify edits.',
   listChildren: 'Legacy: List child nodes',
   getPageProperties: 'Get page properties',
-  searchContent: 'Structured content search with filters (type, property values, path scope, fulltext). More flexible than executeJCRQuery. Use for finding nodes by property values or content type.',
+  searchContent: 'Structured content search with filters (type, property values, path scope, fulltext). More flexible than executeJCRQuery. Use for finding nodes by property values or content type. Other arguments are passed to QueryBuilder as predicates (e.g. property, property.value, nodename). Page with limit/offset: the response has total, hasMore and nextOffset.',
   executeJCRQuery: 'Execute fulltext search on cq:Page nodes under /content. Uses QueryBuilder internally, NOT raw JCR-SQL2. For structured property-based queries, use searchContent instead.',
   getAssetMetadata: 'Get DAM asset metadata including title, description, dimensions, format, tags, and custom properties. Path must be under /content/dam.',
   enhancedPageSearch: 'Intelligent page search with comprehensive fallback strategies and cross-section search',
@@ -349,6 +368,8 @@ export const toolDescriptions: Record<ToolName, string> = {
   unpublishContent: 'Unpublish content from the publish environment',
   activatePage: 'Publish a page immediately via direct replication (synchronous). For approval-based publishing workflows, use startWorkflow with the request_for_activation model.',
   deactivatePage: 'Deactivate (unpublish) a single page',
+  createPageVersion: 'Create a version of a page (a restorable backup, as in Timeline > Create Version). Use before risky edits.',
+  exportContent: 'Export a whole JCR subtree as JSON to a local file, without putting the content in the response. Returns only a summary (nodes, bytes, file). Use for bulk reads and backups; read the file with a script.',
   updateAsset: 'Update metadata of an existing asset in AEM DAM. Does not create assets or folders, and does not upload binaries',
   deleteAsset: 'Delete an asset or a folder from AEM DAM',
   listAssets: 'List the folders and assets directly in a DAM folder, with type (folder or asset), title (dc:title or jcr:title), MIME type and last modified date. Supports paging with limit/offset.',
@@ -441,9 +462,12 @@ export const toolAnnotations: Record<string, { group: string; readOnly: boolean;
   deletePage: { group: 'pages', readOnly: false, complexity: 'high' },
   activatePage: { group: 'pages', readOnly: false, complexity: 'medium' },
   deactivatePage: { group: 'pages', readOnly: false, complexity: 'medium' },
+  createPageVersion: { group: 'pages', readOnly: false, complexity: 'low' },
+  exportContent: { group: 'content', readOnly: true, complexity: 'medium' },
   unpublishContent: { group: 'pages', readOnly: false, complexity: 'medium' },
   enhancedPageSearch: { group: 'search', readOnly: true, complexity: 'low' },
   getNodeContent: { group: 'content', readOnly: true, complexity: 'low' },
+  getProperty: { group: 'content', readOnly: true, complexity: 'low' },
   listChildren: { group: 'content', readOnly: true, complexity: 'low' },
   // Components
   updateComponent: { group: 'components', readOnly: false, complexity: 'medium' },

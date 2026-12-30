@@ -1,4 +1,5 @@
 import { LOGGER } from '../utils/logger.js';
+import { htmlToText } from '../utils/html.js';
 
 export interface AEMErrorDetails {
   [key: string]: any;
@@ -64,7 +65,7 @@ const TRANSIENT_RETRY_MS = 1000;
 /** Upper limit for a server-sent Retry-After, so a tool call never waits minutes. */
 const MAX_RETRY_AFTER_MS = 5000;
 
-const clean = (text: string) => text.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+const clean = htmlToText;
 
 /**
  * Pulls the useful part out of an AEM error body: Sling JSON (status.message,
