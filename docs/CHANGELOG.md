@@ -1,3 +1,10 @@
+# [1.8.0](https://github.com/easingthemes/aem-mcp-server/compare/v1.7.3...v1.8.0) (2026-12-30)
+
+
+### Features
+
+* **auth:** add per-user SSO login via browser (--auth browser) ([a831d4e](https://github.com/easingthemes/aem-mcp-server/commit/a831d4e92c6362902af0376ec6613cff2c241d49))
+
 ## [1.7.3](https://github.com/easingthemes/aem-mcp-server/compare/v1.7.2...v1.7.3) (2026-11-24)
 
 
