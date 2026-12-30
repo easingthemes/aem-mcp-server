@@ -1,5 +1,6 @@
 import { getAccessToken } from './aem.auth.js';
 import { LOGGER } from '../utils/logger.js';
+import { htmlToText } from '../utils/html.js';
 import {
   AEMSession,
   browserLogin,
@@ -57,7 +58,7 @@ const LOGIN_PAGE = /\/libs\/granite\/core\/content\/login\.html/;
 const loginTokenOf = (session: AEMSession) =>
   session.cookies.find((c) => c.name === LOGIN_TOKEN_COOKIE)?.value || null;
 
-const decodeHtml = (text: string) => text.replace(/<[^>]*>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').trim();
+const decodeHtml = htmlToText;
 
 export type SlingHtmlResponse = {
   format: 'sling-html';
