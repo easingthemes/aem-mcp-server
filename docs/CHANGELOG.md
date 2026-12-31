@@ -1,3 +1,10 @@
+# [1.11.0](https://github.com/easingthemes/aem-mcp-server/compare/v1.10.1...v1.11.0) (2026-12-31)
+
+
+### Features
+
+* **cli:** read AEM instances and auth mode from the environment ([1047d0c](https://github.com/easingthemes/aem-mcp-server/commit/1047d0c55635d57b91b354210565644ffcd71ae9))
+
 ## [1.10.1](https://github.com/easingthemes/aem-mcp-server/compare/v1.10.0...v1.10.1) (2026-12-31)
 
 
