@@ -1,3 +1,10 @@
+## [1.10.1](https://github.com/easingthemes/aem-mcp-server/compare/v1.10.0...v1.10.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* **content-fragments:** use the real AEMaaCS Content Fragment API ([d9b3df1](https://github.com/easingthemes/aem-mcp-server/commit/d9b3df1f99baffd38be0a29a48cd74e469291e73))
+
 # [1.10.0](https://github.com/easingthemes/aem-mcp-server/compare/v1.9.0...v1.10.0) (2026-12-30)
 
 
