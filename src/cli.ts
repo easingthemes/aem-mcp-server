@@ -7,6 +7,8 @@ import { startStdio } from './mcp/mcp.stdio.js';
 import { CliParams } from './types';
 import { browserLogin, cookieHeader, deleteSession, isSessionUsable, loadSession, normalizeHost } from './aem/aem.browser-login.js';
 import { PACKAGE_VERSION } from './utils/version.js';
+import { hasInlineCredentials } from './mcp/mcp.instances.js';
+import { resolveAuth, resolveInstances } from './utils/env.js';
 
 const argv = yargs(hideBin(process.argv)).options({
   host: { type: 'string', default: 'http://localhost:4502', alias: 'H' },
@@ -16,9 +18,10 @@ const argv = yargs(hideBin(process.argv)).options({
   secret: { type: 'string', default: '', alias: 's', describe: 'clientSecret' },
   auth: {
     type: 'string',
-    default: 'auto' as const,
+    // No yargs default: an explicit --auth must win over AEM_AUTH
+    defaultDescription: '"auto"',
     alias: 'a',
-    describe: 'Auth mode. auto: per instance: basic with user/pass (or OAuth S2S with id/secret); an --instances entry without user:pass uses admin/admin on localhost and browser SSO on any other host. browser: browser SSO for every instance',
+    describe: 'Auth mode, or set AEM_AUTH. auto: per instance: basic with user/pass (or OAuth S2S with id/secret); an --instances entry without user:pass uses admin/admin on localhost and browser SSO on any other host. browser: browser SSO for every instance',
     choices: ['auto', 'browser'] as const,
   },
   login: { type: 'boolean', default: false, describe: 'Sign in to --host in a browser window, save the session, then exit' },
@@ -44,7 +47,7 @@ const argv = yargs(hideBin(process.argv)).options({
     type: 'string',
     default: '',
     alias: 'I',
-    describe: 'Named AEM instances, "name:host[:port][:user:pass]" comma-separated, e.g. "local:http://localhost:4502:admin:admin,qa:https://qa.example.com"',
+    describe: 'Named AEM instances, "name:host[:port][:user:pass]" comma-separated, e.g. "local:http://localhost:4502:admin:admin,qa:https://qa.example.com". Command line arguments are visible to other local users: to pass passwords, set the AEM_INSTANCES environment variable (same format) instead. --instances wins over AEM_INSTANCES',
   },
 })
   .version(PACKAGE_VERSION)
@@ -56,7 +59,16 @@ if (argv.help) {
   process.exit(0);
 }
 
-const { host, user, pass, mcpPort, mcpHost, id, secret, transport, instances, auth, login, logout, sessionCookie } = argv;
+const { host, user, pass, mcpPort, mcpHost, id, secret, transport, login, logout, sessionCookie } = argv;
+
+let auth: 'auto' | 'browser';
+try {
+  auth = resolveAuth(argv.auth);
+} catch (error: any) {
+  process.stderr.write(`${error.message}\n`);
+  process.exit(1);
+}
+const instances = resolveInstances(argv.instances);
 const params: CliParams = { host, user, pass, mcpPort, mcpHost, id, secret, instances, auth };
 
 if (sessionCookie) {
@@ -80,8 +92,13 @@ if (sessionCookie) {
     process.stderr.write(`Login failed: ${error.message}\n`);
     process.exit(1);
   }
-} else if (transport === 'stdio') {
-  startStdio(params);
 } else {
-  startServer(params);
+  if (hasInlineCredentials(argv.instances)) {
+    process.stderr.write('Warning: credentials in --instances are visible to other local users (ps); prefer the AEM_INSTANCES environment variable\n');
+  }
+  if (transport === 'stdio') {
+    startStdio(params);
+  } else {
+    startServer(params);
+  }
 }

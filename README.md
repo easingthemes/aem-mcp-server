@@ -49,21 +49,24 @@ Add to your project's MCP config (`.mcp.json`, `.vscode/mcp.json`, `.cursor/mcp.
 }
 ```
 
-> **Secrets:** Since MCP config files are typically committed to the repo, avoid hardcoding credentials. Use your client's env var syntax instead:
+> **Secrets:** Don't put passwords in `args`. Command line arguments are visible to every local user (`ps`), also when the client expands them from a variable such as `${AEM_PASSWORD}`. Pass instances with a password in the `AEM_INSTANCES` environment variable instead (format: see [Multi-instance](#multi-instance)).
+>
+> MCP config files are typically committed to the repo, so reference the value with your client's env var syntax:
 >
 > | Client | Syntax |
 > |---|---|
-> | Claude Code (`.mcp.json`) | `${AEM_PASSWORD}` or `${AEM_PASSWORD:-admin}` |
-> | VS Code / Copilot | `${input:aem-password}` (prompts securely) or `envFile` |
-> | Cursor | `${env:AEM_PASSWORD}` |
+> | Claude Code (`.mcp.json`) | `${AEM_INSTANCES}` |
+> | VS Code / Copilot | `${input:aem-instances}` (prompts securely) or `envFile` |
+> | Cursor | `${env:AEM_INSTANCES}` |
 >
-> Example with env var references (Claude Code):
+> Example (Claude Code), with `AEM_INSTANCES="local:http://localhost:4502:admin:<password>"` set in your environment:
 > ```json
 > {
 >   "mcpServers": {
 >     "AEM": {
 >       "command": "npx",
->       "args": ["-y", "aem-mcp-server", "-t", "stdio", "-H", "${AEM_HOST:-http://localhost:4502}", "-u", "${AEM_USER:-admin}", "-p", "${AEM_PASSWORD:-admin}"]
+>       "args": ["-y", "aem-mcp-server", "-t", "stdio"],
+>       "env": { "AEM_INSTANCES": "${AEM_INSTANCES}" }
 >     }
 >   }
 > }
@@ -101,11 +104,11 @@ Options:
   -p, --pass                                         [string] [default: "admin"]
   -i, --id              clientId                          [string] [default: ""]
   -s, --secret          clientSecret                      [string] [default: ""]
-  -a, --auth            Auth mode. auto: per instance: basic with user/pass (or
-                        OAuth S2S with id/secret); an --instances entry without
-                        user:pass uses admin/admin on localhost and browser SSO
-                        on any other host. browser: browser SSO for every
-                        instance
+  -a, --auth            Auth mode, or set AEM_AUTH. auto: per instance: basic
+                        with user/pass (or OAuth S2S with id/secret); an
+                        --instances entry without user:pass uses admin/admin on
+                        localhost and browser SSO on any other host. browser:
+                        browser SSO for every instance
                          [string] [choices: "auto", "browser"] [default: "auto"]
       --login           Sign in to --host in a browser window, save the session,
                         then exit                     [boolean] [default: false]
@@ -122,7 +125,11 @@ Options:
                            [string] [choices: "http", "stdio"] [default: "http"]
   -I, --instances       Named AEM instances, "name:host[:port][:user:pass]"
                         comma-separated, e.g. "local:http://localhost:4502:admin
-                        :admin,qa:https://qa.example.com" [string] [default: ""]
+                        :admin,qa:https://qa.example.com". Command line
+                        arguments are visible to other local users: to pass
+                        passwords, set the AEM_INSTANCES environment variable
+                        (same format) instead. --instances wins over
+                        AEM_INSTANCES                     [string] [default: ""]
       --version         Show version number                            [boolean]
   -h, --help            Show help                                      [boolean]
 ```
@@ -185,13 +192,25 @@ Other tools may read the saved SSO session, for example to sign a Playwright bro
   - `savedAt`: milliseconds since the epoch.
 - The file holds a live AEM session: treat it like a password and never log or share it.
 
-**Multi-instance:** Connect to multiple AEM instances simultaneously:
+#### Multi-instance
+
+Connect to one or more named AEM instances with the `AEM_INSTANCES` environment variable (recommended) or `-I`/`--instances`. Both use the same format:
 ```sh
-aem-mcp --instances "author:http://localhost:4502:admin:admin,publish:http://localhost:4503:admin:admin"
+export AEM_INSTANCES="author:http://localhost:4502:admin:admin,publish:http://localhost:4503:admin:admin"
+aem-mcp
 ```
 All tools will get an `instance` parameter to target a specific instance. The first entry is the default.
 
-Entry format: `name:host[:port][:user:pass]`. The host may start with `http://` or `https://` (without one, `http://` is used). The password may contain `:`.
+Entry format: `name:host[:port][:user:pass]`. The host may start with `http://` or `https://` (without one, `http://` is used). The password may contain `:` but not `,`.
+
+| Setting | Order (first one set wins) |
+|---|---|
+| Instances | `-I`/`--instances`, `AEM_INSTANCES`, then `--host` with `--user`/`--pass` (default `http://localhost:4502`, `admin:admin`) |
+| Auth mode | `-a`/`--auth`, `AEM_AUTH` (`auto` or `browser`), then `auto` |
+
+- An environment value counts as not set when it is empty, only whitespace, or an unexpanded placeholder: `$(NAME)` or `${...}`.
+- When `AEM_INSTANCES` is set, `--host`, `--user`, `--pass`, `--id` and `--secret` are ignored, the same as with `-I`.
+- Use `-I` only for entries without a password. The server prints a warning when `-I` contains credentials.
 
 Auth is chosen per entry. With the default `--auth auto`:
 
@@ -205,7 +224,7 @@ Default credentials are never sent to a remote host. With `--auth browser`, ever
 
 Local AEM with admin, QA over SSO:
 ```sh
-aem-mcp -t stdio -I "local:http://localhost:4502:admin:admin,qa:https://qa-author.example.com"
+AEM_INSTANCES="local:http://localhost:4502:admin:admin,qa:https://qa-author.example.com" aem-mcp -t stdio
 ```
 
 ---

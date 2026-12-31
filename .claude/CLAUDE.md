@@ -63,7 +63,7 @@ This is an MCP (Model Context Protocol) server that exposes Adobe Experience Man
 
 ### Key Patterns
 
-- **Multi-instance**: `--instances "name:host:user:pass,name2:host2:user2:pass2"` creates independent connectors; tools get an `instance` parameter injected dynamically
+- **Multi-instance**: `--instances "name:host:user:pass,name2:host2:user2:pass2"` creates independent connectors; tools get an `instance` parameter injected dynamically. `AEM_INSTANCES` env var takes the same format and keeps credentials out of argv; `-I` wins over it (`src/utils/env.ts`). Never log an entry or the env value
 - **Auth**: Basic auth (user/pass) for self-hosted AEM, OAuth S2S (clientId/clientSecret) for AEMaaCS — determined by presence of `id`/`secret` params
 - **Logger**: `LOGGER.log`/`info` gated by `MCP_LOGGER` env var (writes to stdout); `LOGGER.warn`/`error` always write to stderr (safe for stdio)
 - **Zod**: Pinned to `zod@3.24.4` — do NOT upgrade to 3.25+/4.x (breaks `zod-to-json-schema` and has bugs in built-in `z.toJSONSchema()` with `z.record()`)
