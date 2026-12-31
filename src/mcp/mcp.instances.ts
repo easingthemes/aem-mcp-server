@@ -6,7 +6,7 @@ import { isLocalName } from '../server/app.guard.js';
 const INSTANCE_FORMAT = 'expected "name:host[:port][:user:pass]", e.g. "qa:https://qa.example.com" or "local:http://localhost:4502:admin:admin"';
 
 /**
- * Parses one --instances entry: name:host[:port][:user:pass]. The host may carry a
+ * Parses one --instances / AEM_INSTANCES entry: name:host[:port][:user:pass]. The host may carry a
  * protocol (http://, https://); without one, http:// is added. The password may
  * contain ":".
  *
@@ -24,7 +24,8 @@ export function parseInstanceEntry(
   const parts = entry.split(':');
   const name = parts[0]?.trim();
   if (!name || parts.length < 2) {
-    return { name: entry, error: INSTANCE_FORMAT };
+    // No name to report. Never return the entry itself: it may hold a password.
+    return { name: '', error: INSTANCE_FORMAT };
   }
 
   let host: string;
@@ -60,6 +61,18 @@ export function parseInstanceEntry(
     return { name, host, user: 'admin', pass: 'admin', auth: 'auto' };
   }
   return { name, host, auth: 'browser' };
+}
+
+function splitEntries(instances: string): string[] {
+  return instances.split(',').map((s) => s.trim()).filter(Boolean);
+}
+
+/** True when an entry of the list spells out user:pass (not the localhost admin/admin default). */
+export function hasInlineCredentials(instances: string): boolean {
+  return splitEntries(instances).some((entry) => {
+    const parsed = parseInstanceEntry(entry, 'auto');
+    return !('error' in parsed) && !!parsed.pass && entry.endsWith(`:${parsed.user}:${parsed.pass}`);
+  });
 }
 
 function describeAuth(inst: InstanceConfig): string {
@@ -100,20 +113,20 @@ export class InstanceRegistry {
 
   private parseInstances(params: CliParams): InstanceConfig[] {
     if (params.instances) {
-      const entries = params.instances.split(',').map((s) => s.trim()).filter(Boolean);
+      const entries = splitEntries(params.instances);
       const instances: InstanceConfig[] = [];
 
-      for (const entry of entries) {
+      for (const [index, entry] of entries.entries()) {
         const parsed = parseInstanceEntry(entry, params.auth);
         if ('error' in parsed) {
-          LOGGER.error(`Invalid instance "${parsed.name}": ${parsed.error}`);
+          LOGGER.error(`Invalid instance ${parsed.name ? `"${parsed.name}"` : `#${index + 1}`}: ${parsed.error}`);
           continue;
         }
         instances.push(parsed);
       }
 
       if (instances.length === 0) {
-        throw new Error('No valid instances parsed from --instances flag');
+        throw new Error('No valid instances parsed from --instances or AEM_INSTANCES');
       }
       return instances;
     }
