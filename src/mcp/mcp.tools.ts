@@ -263,9 +263,10 @@ const contentFragmentSchemas = {
   }).passthrough(),
   listContentFragments: z.object({
     path: z.string().describe('Parent path to search under (e.g., /content/dam/site/cf)'),
-    model: z.string().optional().describe('Filter by CF model path'),
+    model: z.string().optional().describe('Filter by CF model path (e.g., /conf/site/settings/dam/cfm/models/article)'),
     limit: z.number().optional().describe('Max results (default: 20)'),
     offset: z.number().optional().describe('Pagination offset (default: 0)'),
+    cursor: z.string().optional().describe('AEMaaCS only: cursor from the previous response, to get the next page. Use it instead of offset'),
   }).passthrough(),
   manageContentFragment: z.object({
     action: z.enum(['create', 'update', 'delete', 'mergeJsonField']).describe('Action to perform'),
@@ -276,7 +277,7 @@ const contentFragmentSchemas = {
     model: z.string().optional().describe('CF model path (required for create)'),
     fields: z.record(z.unknown()).optional().describe('Field values as { fieldName: value } (create/update)'),
     description: z.string().optional().describe('Fragment description'),
-    force: z.boolean().optional().describe('Force delete even if referenced'),
+    force: z.boolean().optional().describe('Delete even if referenced. On AEMaaCS this also removes the references to it from other fragments'),
     variation: z.string().optional().describe('Variation name to target (default: "master"); applies to update and mergeJsonField'),
     field: z.string().optional().describe('mergeJsonField: name of the field that holds a JSON-encoded string to patch'),
     jsonPointer: z.string().optional().describe('mergeJsonField: RFC-6901 pointer to the object to merge into (e.g. "/0/content/0/value"); default "" = field root'),
@@ -285,7 +286,7 @@ const contentFragmentSchemas = {
   manageContentFragmentVariation: z.object({
     action: z.enum(['create', 'update', 'delete']).describe('Action to perform'),
     fragmentPath: z.string().describe('Path to the parent content fragment'),
-    variationName: z.string().describe('Variation identifier'),
+    variationName: z.string().describe('Variation identifier. On AEMaaCS, AEM can change it on create: use the variationName from the response'),
     title: z.string().optional().describe('Variation title (required for create)'),
     fields: z.record(z.unknown()).optional().describe('Field overrides as { fieldName: value }'),
   }).passthrough(),

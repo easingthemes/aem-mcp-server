@@ -368,9 +368,10 @@ export class AEMFetch {
    * @param options Fetch options
    * @param timeout Optional timeout in ms
    * @param isHtml Optional flag to indicate if response is HTML
+   * @param onResponse Optional callback to read the headers of a successful response
    * @returns Parsed JSON response
    */
-  private async request(url: string, options: RequestInit = {}, timeout?: number, isHtml?: boolean): Promise<any> {
+  private async request(url: string, options: RequestInit = {}, timeout?: number, isHtml?: boolean, onResponse?: (response: Response) => void): Promise<any> {
     if (!this.fetch) {
       throw new Error('AEMFetch not initialized. Call await init(config) before making requests.');
     }
@@ -417,6 +418,7 @@ export class AEMFetch {
         error.response = { status: response.status, data: errorText || null };
         throw error;
       }
+      onResponse?.(response);
       
       // Empty responses (204, or an explicit Content-Length of 0). Other bodies are
       // read below: a missing Content-Length (chunked) does not mean an empty body.
@@ -487,6 +489,15 @@ export class AEMFetch {
     return this.request(fullUrl, options, timeout, isHtml);
   }
 
+  /** GET that also returns the ETag, needed as If-Match for a later change of the resource. */
+  async getWithETag(url: string, params?: Record<string, any>): Promise<{ data: any; etag: string }> {
+    let etag = '';
+    const data = await this.request(this.buildUrlWithParams(url, params), {}, undefined, false, (response) => {
+      etag = response.headers.get('etag') || '';
+    });
+    return { data, etag };
+  }
+
   /**
    * Performs a POST request with JSON or form data and optional timeout.
    * @param url Absolute URL string
@@ -534,9 +545,17 @@ export class AEMFetch {
 
   /**
    * Performs a PUT request with JSON body and optional timeout.
-   * Used by AEMaaCS Content Fragment Management API for updates.
    */
   async put(url: string, data: any, options: RequestInit = {}, timeout?: number): Promise<any> {
+    return this.sendBody('PUT', url, data, options, timeout);
+  }
+
+  /** Performs a PATCH request. Used with JSON Patch by the AEMaaCS Content Fragment Management API. */
+  async patch(url: string, data: any, options: RequestInit = {}, timeout?: number): Promise<any> {
+    return this.sendBody('PATCH', url, data, options, timeout);
+  }
+
+  private async sendBody(method: 'PUT' | 'PATCH', url: string, data: any, options: RequestInit, timeout?: number): Promise<any> {
     let body: BodyInit;
     const headers = options.headers instanceof Headers
       ? new Headers(options.headers)
@@ -554,7 +573,7 @@ export class AEMFetch {
 
     const fullUrl = this.buildUrlWithParams(url);
     const { headers: _, ...optionsWithoutHeaders } = options;
-    return this.request(fullUrl, { ...optionsWithoutHeaders, method: 'PUT', body, headers }, timeout);
+    return this.request(fullUrl, { ...optionsWithoutHeaders, method, body, headers }, timeout);
   }
 
   /**

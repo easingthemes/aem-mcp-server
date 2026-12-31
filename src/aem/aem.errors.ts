@@ -131,6 +131,8 @@ export function handleAEMHttpError(error: any, operation: string): AEMOperationE
         return createAEMError(AEM_ERROR_CODES.INSUFFICIENT_PERMISSIONS, withDetail('Insufficient permissions for this operation.'), { status, data, operation });
       case 404:
         return createAEMError(AEM_ERROR_CODES.RESOURCE_NOT_FOUND, withDetail('Resource not found in AEM.'), { status, data, operation });
+      case 412:
+        return createAEMError(AEM_ERROR_CODES.UPDATE_FAILED, withDetail('The content was changed by someone else in the meantime. Read it again, then repeat the change.'), { status, data, operation });
       case 429: {
         const header = error.response.headers?.['retry-after'] ?? error.response.headers?.get?.('retry-after');
         const retryAfter = Math.min(header ? parseInt(header) * 1000 || MAX_RETRY_AFTER_MS : MAX_RETRY_AFTER_MS, MAX_RETRY_AFTER_MS);

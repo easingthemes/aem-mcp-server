@@ -1,22 +1,24 @@
 import { AEMFetch } from './aem.fetch.js';
 import { createSuccessResponse, safeExecute, createAEMError, AEM_ERROR_CODES } from './aem.errors.js';
+import { ContentFragmentApi } from './aem.cf-api.js';
 import { mergeJsonString, JsonMergeError } from './aem.json-merge.js';
 
 export class ContentFragmentManager {
   private readonly fetch: AEMFetch;
   private readonly isAEMaaCS: boolean;
+  private readonly api: ContentFragmentApi;
 
   constructor(fetch: AEMFetch, isAEMaaCS: boolean) {
     this.fetch = fetch;
     this.isAEMaaCS = isAEMaaCS;
+    this.api = new ContentFragmentApi(fetch);
   }
 
   async getContentFragment(path: string): Promise<object> {
     return safeExecute<object>(async () => {
       if (this.isAEMaaCS) {
-        const result = await this.fetch.get('/adobe/sites/cf/fragments', { path });
-        const fragment = result.items?.[0] || result;
-        return createSuccessResponse(this.normalizeFragment(fragment), 'getContentFragment');
+        const { data } = await this.api.get(path);
+        return createSuccessResponse(this.normalizeFragment(data), 'getContentFragment');
       } else {
         const result = await this.fetch.get(`/api/assets${path}.json`);
         return createSuccessResponse(this.normalizeFragmentFrom65(result, path), 'getContentFragment');
@@ -73,33 +75,17 @@ export class ContentFragmentManager {
   }
 
   private extractFields(raw: any): any[] {
-    const fields = raw.fields || raw.elements || [];
-    if (Array.isArray(fields)) {
-      return fields.map((f: any) => ({
-        name: f.name,
-        value: f.values?.[0] ?? f.value ?? '',
-        type: f.type || 'text',
-      }));
-    }
-    return Object.entries(fields).map(([name, f]: [string, any]) => ({
-      name,
-      value: f.values?.[0] ?? f.value ?? '',
+    return (raw.fields || []).map((f: any) => ({
+      name: f.name,
+      value: f.multiple ? f.values || [] : f.values?.[0] ?? '',
       type: f.type || 'text',
     }));
   }
 
   private extractVariations(raw: any): any[] {
-    const variations = raw.variations || [];
-    if (Array.isArray(variations)) {
-      return variations.map((v: any) => ({
-        name: v.name || v.id,
-        title: v.title || v.name || '',
-        fields: this.extractFields(v),
-      }));
-    }
-    return Object.entries(variations).map(([name, v]: [string, any]) => ({
-      name,
-      title: v.title || name,
+    return (raw.variations || []).map((v: any) => ({
+      name: v.name,
+      title: v.title || v.name || '',
       fields: this.extractFields(v),
     }));
   }
@@ -109,15 +95,12 @@ export class ContentFragmentManager {
     model?: string;
     limit?: number;
     offset?: number;
+    cursor?: string;
   }): Promise<object> {
-    const { path, model, limit = 20, offset = 0 } = params;
+    const { path, model, limit = 20, offset = 0, cursor } = params;
     return safeExecute<object>(async () => {
       if (this.isAEMaaCS) {
-        const queryParams: Record<string, any> = { parentPath: path, limit };
-        if (model) queryParams.modelId = model;
-        if (offset > 0) queryParams.offset = offset;
-        const result = await this.fetch.get('/adobe/sites/cf/fragments', queryParams);
-        const items = result.items || [];
+        const { items, cursor: nextCursor, total } = await this.api.list({ path, model, limit, offset, cursor });
         return createSuccessResponse({
           fragments: items.map((item: any) => ({
             path: item.path || item.id,
@@ -126,7 +109,8 @@ export class ContentFragmentManager {
             modified: item.modified?.at,
             status: item.status,
           })),
-          totalCount: result.total || items.length,
+          totalCount: total,
+          cursor: nextCursor,
           limit,
           offset,
         }, 'listContentFragments');
@@ -200,11 +184,7 @@ export class ContentFragmentManager {
 
     return safeExecute<object>(async () => {
       if (this.isAEMaaCS) {
-        const body: any = { title, model, description: description || '' };
-        if (fields) {
-          body.fields = Object.entries(fields).map(([k, v]) => ({ name: k, value: v }));
-        }
-        const result = await this.fetch.post(`/adobe/sites/cf/fragments?parentPath=${encodeURIComponent(parentPath)}&name=${encodeURIComponent(nodeName)}`, body);
+        const result = await this.api.create({ parentPath, title, model, name: nodeName, description, fields });
         return createSuccessResponse({ action: 'create', path: result.path || `${parentPath}/${nodeName}`, title, model }, 'manageContentFragment');
       } else {
         const formData = new URLSearchParams();
@@ -249,8 +229,7 @@ export class ContentFragmentManager {
   }
 
   /**
-   * Read the raw value of a single field from a variation's data node. Works on
-   * both AEM 6.5 and AEMaaCS since it reads the underlying JCR resource directly.
+   * Read the raw value of a single field from a variation's data node (AEM 6.5).
    */
   private async readFieldValue(fragmentPath: string, variation: string, field: string): Promise<string> {
     const node = await this.fetch.get(`${fragmentPath}/jcr:content/data/${variation}.json`);
@@ -266,8 +245,7 @@ export class ContentFragmentManager {
 
   /**
    * Write one or more field values to a CF variation, branching on deployment
-   * type. Shared by updateContentFragment and mergeJsonField so the AEMaaCS
-   * (CF API) vs. AEM 6.5 (Sling POST) routing lives in one place.
+   * type: CF API on AEMaaCS, Sling POST on AEM 6.5.
    */
   private async writeFields(
     fragmentPath: string,
@@ -277,18 +255,7 @@ export class ContentFragmentManager {
   ): Promise<void> {
     const { title, description } = opts;
     if (this.isAEMaaCS) {
-      const body: any = {};
-      if (title) body.title = title;
-      const fieldEntries = Object.entries(fields);
-      if (fieldEntries.length) {
-        body.fields = fieldEntries.map(([k, v]) => ({ name: k, value: v }));
-      }
-      if (variation && variation !== 'master') {
-        await this.fetch.put(`/adobe/sites/cf/fragments?path=${encodeURIComponent(fragmentPath)}/variations/${variation}`, body);
-      } else {
-        if (description) body.description = description;
-        await this.fetch.put(`/adobe/sites/cf/fragments?path=${encodeURIComponent(fragmentPath)}`, body);
-      }
+      await this.api.update(fragmentPath, variation, { title, description, fields });
     } else {
       const formData = new URLSearchParams();
       if (title) formData.append('./jcr:content/jcr:title', title);
@@ -315,19 +282,24 @@ export class ContentFragmentManager {
     }
 
     return safeExecute<object>(async () => {
-      const current = await this.readFieldValue(fragmentPath, variation, field);
+      const mergeInto = (current: string) => {
+        try {
+          return mergeJsonString(current, jsonPointer, merge);
+        } catch (err) {
+          if (err instanceof JsonMergeError) {
+            throw createAEMError(AEM_ERROR_CODES[err.code], err.message);
+          }
+          throw err;
+        }
+      };
 
       let merged;
-      try {
-        merged = mergeJsonString(current, jsonPointer, merge);
-      } catch (err) {
-        if (err instanceof JsonMergeError) {
-          throw createAEMError(AEM_ERROR_CODES[err.code], err.message);
-        }
-        throw err;
+      if (this.isAEMaaCS) {
+        merged = await this.api.updateField(fragmentPath, variation, field, mergeInto);
+      } else {
+        merged = mergeInto(await this.readFieldValue(fragmentPath, variation, field));
+        await this.writeFields(fragmentPath, variation, { [field]: merged.result });
       }
-
-      await this.writeFields(fragmentPath, variation, { [field]: merged.result });
 
       return createSuccessResponse({
         action: 'mergeJsonField',
@@ -351,8 +323,7 @@ export class ContentFragmentManager {
 
     return safeExecute<object>(async () => {
       if (this.isAEMaaCS) {
-        const url = `/adobe/sites/cf/fragments?path=${encodeURIComponent(fragmentPath)}${force ? '&force=true' : ''}`;
-        await this.fetch.delete(url);
+        await this.api.delete(fragmentPath, Boolean(force));
         return createSuccessResponse({ action: 'delete', path: fragmentPath }, 'manageContentFragment');
       } else {
         const formData = new URLSearchParams();
@@ -379,10 +350,8 @@ export class ContentFragmentManager {
             throw createAEMError(AEM_ERROR_CODES.INVALID_PARAMETERS, 'create requires title');
           }
           if (this.isAEMaaCS) {
-            await this.fetch.post(
-              `/adobe/sites/cf/fragments?path=${encodeURIComponent(fragmentPath)}/variations`,
-              { name: variationName, title, fields: fields ? Object.entries(fields).map(([k, v]) => ({ name: k, value: v })) : undefined }
-            );
+            const createdName = await this.api.createVariation(fragmentPath, variationName, { title, fields });
+            return createSuccessResponse({ action: 'create', fragmentPath, variationName: createdName, title }, 'manageContentFragmentVariation');
           } else {
             const formData = new URLSearchParams();
             formData.append('./jcr:primaryType', 'nt:unstructured');
@@ -398,15 +367,7 @@ export class ContentFragmentManager {
         }
         case 'update': {
           if (this.isAEMaaCS) {
-            const body: any = {};
-            if (title) body.title = title;
-            if (fields) {
-              body.fields = Object.entries(fields).map(([k, v]) => ({ name: k, value: v }));
-            }
-            await this.fetch.put(
-              `/adobe/sites/cf/fragments?path=${encodeURIComponent(fragmentPath)}/variations/${variationName}`,
-              body
-            );
+            await this.api.update(fragmentPath, variationName, { title, fields });
           } else {
             const formData = new URLSearchParams();
             if (title) formData.append('./jcr:title', title);
@@ -421,9 +382,7 @@ export class ContentFragmentManager {
         }
         case 'delete': {
           if (this.isAEMaaCS) {
-            await this.fetch.delete(
-              `/adobe/sites/cf/fragments?path=${encodeURIComponent(fragmentPath)}/variations/${variationName}`
-            );
+            await this.api.deleteVariation(fragmentPath, variationName);
           } else {
             const formData = new URLSearchParams();
             formData.append(':operation', 'delete');
