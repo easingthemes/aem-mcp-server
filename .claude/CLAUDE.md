@@ -41,6 +41,7 @@ This is an MCP (Model Context Protocol) server that exposes Adobe Experience Man
 **AEM Layer** (`src/aem/`) → all AEM interaction:
 - `aem.connector.ts` — main connector class delegating to domain managers and handling pages, components, assets, workflows, search
 - `aem.content-fragments.ts` — `ContentFragmentManager` with AEMaaCS CF API / AEM 6.5 Assets API routing
+- `aem.cf-api.ts` — `ContentFragmentApi`, client for the AEMaaCS CF Management OpenAPI (UUID addressing, ETag/If-Match, JSON Patch, cursor paging)
 - `aem.experience-fragments.ts` — `ExperienceFragmentManager` for XF CRUD and variations via Sling POST
 - `aem.fetch.ts` — `AEMFetch` wraps native fetch with Basic or OAuth auth headers (get/post/put/delete)
 - `aem.auth.ts` — OAuth Server-to-Server token management via Adobe IMS

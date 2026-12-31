@@ -172,7 +172,7 @@ completeWorkItem({
 | Method | Description | Parameters |
 |--------|-------------|------------|
 | `getContentFragment` | Get a content fragment with all fields, variations, and metadata | `path` |
-| `listContentFragments` | List content fragments under a path with optional model filter | `path`, `model`, `limit`, `offset` |
+| `listContentFragments` | List content fragments under a path with optional model filter. On AEMaaCS, page with the `cursor` from the response; `totalCount` is only set when all results were read | `path`, `model`, `limit`, `offset`, `cursor` |
 | `manageContentFragment` | Create, update, or delete a content fragment, or merge keys into a JSON-encoded-string field (`action: mergeJsonField`) | `action`, `fragmentPath`, `parentPath`, `title`, `name`, `model`, `fields`, `description`, `force`, `variation`, `field`, `jsonPointer`, `merge` |
 | `manageContentFragmentVariation` | Create, update, or delete a variation within a content fragment | `action`, `fragmentPath`, `variationName`, `title`, `fields` |
 
